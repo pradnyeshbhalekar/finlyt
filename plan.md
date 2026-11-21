@@ -73,6 +73,7 @@ On Android, the free sign-in library uses Google's legacy Sign-In SDK. If Google
 | `money_profiles` · `commitments` · `money_notes` | What Finlyt remembers: monthly income; money promised every month (with income rules like ₹6,000 once salary is ₹55,000, and payoff progress); notes |
 | `plans` | From each check-in: the usual-day limit, and optionally a bigger-day limit for N days a week. `users.check_in_weekday` is the check-in day; weeks start on it |
 | `habit_rules` | What I decided about a small habit, by its key ("ice cream"): `limit` (times a week, 0 = stop, or a weekly budget for food delivery), `keep` (fine), `need` (not a habit), `later`. Keeps what a week cost when a limit was set, so its savings can be counted. `money_profiles.saving_target_paise` is my own saving target (null: 20% of income after commitments) |
+| `trips` · `trip_items` | A trip's budget: its dates and people, and its parts (travel, stay, each meal on each day) with a limit that is my share, what's paid ahead, and whether a limit is still Finlyt's estimate. `expenses.trip_id` / `trip_item_id` say which trip and part an entry belongs to; `trip_prepaid` marks the entry that is a part's advance |
 
 Invariants:
 
@@ -115,6 +116,8 @@ All routes are under `/api` and use JSON. Every route needs `Authorization: Bear
 | `GET /api/ask/threads` · `GET/DELETE /api/ask/threads/:id` | — | Past chats (newest first, with `keep_days`) · one chat's messages · delete it. Chats untouched for 10 days are deleted on any Ask call |
 | `GET /api/habits` · `GET /api/habits/question` · `PUT/DELETE /api/habits/:key` | — | Small habits over 28 days (how often, a month, a year, this week against the limit, what a limit saved) · the check-in's closing question with answers that carry their decision · decide (`status`, `times_per_week`, `paise_per_week`, optional memory `note`) or forget. `POST /api/log/commit` and `POST /api/expenses` also return `habits`: lines for what was just saved (`over_limit`, `big_order`, `spotted`) |
 | `GET/PUT /api/saving` | — | The saving plan: target (mine or the 20% suggestion), whether the budget or usual spending leaves room, goals, habits, this month's left-to-spend · set my own target (`null` goes back to the suggestion) |
+| `GET/POST /api/trips` · `GET/DELETE /api/trips/:id` · `POST /api/trips/chat` | — | Trip budgets: list, save a confirmed one, read one (parts against spend, open questions, entries), delete (entries stay) · one turn of the trip chat: reply, answers to tap, and the budget once nothing is left to ask, with what's still unknown in `issues` |
+| `POST /api/trips/:id/items` · `PATCH/DELETE /api/trips/:id/items/:item` · `POST …/items/:item/log-paid` · `PUT /api/expenses/:id/trip` | — | Add, change or remove a part · save a part's advance as an entry (account and day given) · put an entry in a trip and a part, or take it out. `POST /api/log/commit` and `POST /api/expenses` also return `trip`: where each entry on a trip day went, or a question with parts to tap |
 
 ## Screens
 
@@ -144,6 +147,7 @@ Redesigned on 2026-11-05 to be minimal: Lucide icons, Inter, and no emojis anywh
 - **Saving plan** (`app/saving.tsx`, from the Plan tab card or Settings): how much to save a month, suggested as 20% of income after commitments (or your own), whether your spending leaves room for it, how it adds up, this month's left-to-spend, and where it could go (goals, small habits). Asks for your income first if Finlyt doesn't know it.
 - **Small habits** (`app/habits.tsx`, `components/habit-sheet.tsx`; Plan tab group, Settings): little non-essential spends that repeat. A watch-list item (cigarettes, paan, drinks, ice cream, chocolate and sweets, cold drinks, chai and coffee, snacks) counts on 6+ days in 4 weeks; anything else small (≤ ₹300 typical) on 8+. Needs never count: groceries, rent, bills, medicine, getting around, meals. Each shows its year cost and this week against your limit; the sheet has what-if limits with what they save a year, It's fine / It's a need, and "Put ₹X in <goal>" from last week's saving. Food delivery is asked first: meals or both get a weekly budget (and big orders are pointed out), treats a limit.
 - **Habit alerts** (Settings → Logging): after saving, one line in the "Saved" toast about a habit: only past my limit (default), also when one is spotted, or off. The weekly check-in ends, after "Use this plan", with one question about the costliest habit with no decision, with answers to tap (no AI); the AI also saves a decision if I bring one up.
+- **Trip budget** (`app/trip/chat.tsx`, `app/trip/[id].tsx`; Plan tab → Trips): a chat that asks about every part of the trip it wasn't told about, then a budget card with editable limits. The trip screen shows what's left, each part against what's paid and spent, questions still open, and the entries. After logging on a trip day, the Saved toast says how that part is going, or Home asks which part it was.
 - **Your accounts** (`accounts`): rename Bank and Cash to your own, add more, pick the usual one.
 - The check-in chat and an import in progress are kept when you leave their screens (`lib/plan-chat.ts`, `lib/import-draft.ts`).
 - **Answer notifications** (`lib/reply-alert.ts`): when the AI answers and you're not on that screen (or not in the app), a notification says so and opens it. Logging, Ask, the check-in chat and Import. Waits over 6 s say you can carry on.
@@ -284,6 +288,26 @@ Rules:
 - notes: anything else useful (e.g. who paid me back), otherwise "".
 ```
 
+## Trip budget (phase 8; built 2026-11-21, not deployed)
+
+A budget to stay inside for a trip, not an itinerary. Example: Alibaug with friends, 28–29 Nov.
+
+**Flow.** A chat like the weekly check-in (answers to tap). I describe the trip; Finlyt lays out every slot between leaving and coming back and asks only about the ones I didn't mention: how I'm travelling and from where, the stay (my share, how much is paid, is that payment logged), meals at either end. It never assumes a slot is covered. Then a budget card, every number editable.
+
+**Parts** (`trip_items`): travel, timepass snacks while travelling (per travel day), stay, breakfast, brunch, lunch, evening snacks, dinner, activity, other; each with a day (or the whole trip). A part is `to_spend`, with a limit, how much of it is already paid, and whether that payment is among my entries (unknown until I say), or `sorted` (included, at home, someone else's: nothing to pay).
+
+**Limits.** The AI proposes, the code checks: breakfast lowest, brunch above breakfast, lunch higher, dinner highest, snacks small. From typical prices for the place and my own eating-out history; fitted to a total if I give one. A limit is **my share**; the group size is kept so a ₹1,600 lunch for four counts as ₹400.
+
+**Travel.** Ask the mode and whether I know the fare; a known fare is used as it is. Otherwise an estimate, tagged "estimate" until I confirm: ferry, bus or train from the AI's rough fare (no live prices); car or bike in code from distance, mileage, petrol price and tolls, divided by the people sharing; a cab only as a range, with a nudge to check the app. Ask about the small legs (auto to the jetty, the ride to the stay). After the trip, what I actually paid is remembered for the next one.
+
+**Logging.** An entry saved on a trip day goes against a part only when its words name one ("lunch 320"): the time it was logged doesn't count, since lunch is often logged at night. Then the Saved toast says "Lunch: ₹320 of ₹400. ₹1,730 left for the trip." If no part or several fit, Home asks which part it was (or "Not the trip"), and until answered it's an ordinary entry. The trip screen lists the trip's entries and the other entries on those days, to place by hand. Limits stay fixed when one is under-spent; the trip's total left is shown.
+
+**Month plan.** The trip's total is set aside from the month's budget (like planned items) and trip entries don't count against the daily limit.
+
+**Nothing is assumed.** A limit Finlyt came up with is an estimate until I change or confirm it. Whatever is unknown when the budget is shown (a meal nobody mentioned, how many are going, a part with no limit) is listed on the card, and on the trip screen under "Finlyt needs to know" with answers to tap. The same rule now applies across the app: see handoff.md, 2026-11-21.
+
+**As built (2026-11-21).** Migration `c1d5a9e3f7b2`; `services/trips.py`, `routes/trips.py`, `GTripTurn` in `gemini.py`; app: `app/trip/chat.tsx`, `app/trip/[id].tsx`, `components/trip-ask.tsx`, a Trips group on the Plan tab. No native change. Later: a month report section, an Ask tool, changing a trip by chatting.
+
 ## Environment files
 
 Real values never get committed. Only the `.env.example` files are in git.
@@ -390,6 +414,7 @@ finlyt/
 - [—] **5. SMS auto-fetch**: **removed 2026-11-10** at the user's request (see "SMS pipeline"). Existing bank txns and the "To log" list remain
 - [ ] **6. Owed to me**: payback matching, charts, release APK
 - [x] **7. Saving plan and small habits** (2026-11-17): migration on Neon, backend on Vercel, app over the air (OTA `01a1eabb`)
+- [ ] **8. Trip budget**, and "ask, don't assume" across the app: built and checked 2026-11-21 (see "Trip budget"); migration, deploy and OTA still to do
 
 ## Waiting on
 

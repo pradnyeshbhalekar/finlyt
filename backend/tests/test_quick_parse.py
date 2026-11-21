@@ -93,3 +93,11 @@ def test_pending_bank_sms_needs_gemini_unless_cash():
                   counterparty="paytmqr@paytm", occurred_at=NOW)  # fmt: skip
     assert items("auto 120", ctx([txn])) is None  # might be that UPI payment
     assert items("chai 40 cash", ctx([txn])) == [("Chai", "Food", 40, "Cash", "2026-11-05 20:30")]
+
+
+def test_a_day_or_a_person_is_not_guessed():
+    """"on sunday" is a day and "for amit" may be a person: both need understanding, so the
+    rules leave them to the AI instead of logging them as today's and mine."""
+    assert items("chai 40 on sunday") is None
+    assert items("lunch 300 for amit") is None
+    assert items("paid 40 for chai") == [("Chai", "Food", 40, "Kotak", "2026-11-05 20:30")]

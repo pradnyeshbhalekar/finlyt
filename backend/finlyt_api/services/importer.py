@@ -174,7 +174,8 @@ def read_reply(text: str) -> tuple[GImport, bool]:
     today = today_ist()
     system = (
         f"{FIX_PROMPT}\nToday is {today.strftime('%A %d %B %Y')}. A date without a year is the most recent "
-        "one on or before today (so this year, or last year if this year's would be in the future)."
+        "one on or before today (so this year, or last year if this year's would be in the future). "
+        'Whenever you fill in a year yourself like that, add "year assumed" to that entry\'s notes.'
     )
     fixed, _ = get_import_fixer()(system=system, text=text[:200_000])
     if not fixed.entries and fixed.plan is None:
@@ -303,6 +304,10 @@ def _entry(index: int, e: GImportEntry, mapper: _Mapper, today: date) -> dict[st
     if when is not None:
         item["occurred_at"] = when.isoformat()
         item["day"] = when.date().isoformat()
+        if "year assumed" in (item["note_raw"] or "").lower():
+            item["warnings"].append(f"The chat gave no year for this date: read as {when.year}")
+        if "uncertain" in (item["note_raw"] or "").lower():
+            item["warnings"].append("The chat wasn't sure of this date: check the day")
     try:
         amount = to_paise(e.amount)
     except ValueError:
@@ -340,6 +345,9 @@ def _entry(index: int, e: GImportEntry, mapper: _Mapper, today: date) -> dict[st
             payments = [{"account_id": mapper.primary.id, "amount_paise": amount, "bank_txn_id": None}]
         elif paid != amount:
             if len(payments) == 1:
+                item["warnings"].append(
+                    f"The chat said {rupees(paid)} was paid but the amount is {rupees(amount)}: saved as {rupees(amount)}"
+                )
                 payments[0]["amount_paise"] = amount
             else:
                 item["warnings"].append(f"The payments added up to {rupees(paid)}, so it's saved as {rupees(paid)}")

@@ -262,7 +262,7 @@ def test_a_receipt_is_one_expense_i_paid_in_full(client, app, me):
     assert e["description"] == "Dinner at Spice Route"
     assert (e["total_paise"], e["my_share_paise"], e["dues"]) == (46200, 46200, [])
     assert e["occurred_at"] == "2026-11-10T21:05:00+05:30"
-    assert e["issues"] == []
+    assert len(e["issues"]) == 1 and "more than one bill" in e["issues"][0]  # the fake read two
     assert p["transcript"] == "Paneer tikka 320, Butter naan x2 120, GST 22"
 
     call = fake.calls[0]
@@ -282,3 +282,14 @@ def test_receipt_rejects_bad_uploads(client, app, me):
     )
     assert resp.status_code == 415
     assert resp.get_json()["error"]["code"] == "unsupported_image"
+
+
+def test_a_first_name_match_is_pointed_out_not_taken_for_granted(client, me, fixed_now):
+    client.post("/api/expenses", json=lunch(me))  # Rahul owes ₹200
+    p = propose(
+        client,
+        "Received Rs.200.00 in your Kotak Bank AC X1234 from RAHUL SHARMA on 12-11-26.UPI Ref:600000000910.",
+    )
+    (s,) = p["settlements"]
+    assert s["person_name"] == "Rahul"
+    assert len(s["issues"]) == 1 and "by first name only" in s["issues"][0]

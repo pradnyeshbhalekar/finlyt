@@ -39,9 +39,13 @@ def test_gemini_reads_owing_and_paying_back(client, me, app):
     )
     app.extensions["finlyt.gemini"] = fake
     data = client.post("/api/log/propose", json={"text": "neha paid my cab 300, gave aaditya his 200 back cash"}).get_json()
+    when = data["debts"][0].pop("occurred_at")
+    assert when.startswith("20")  # not said, so now; shown on the card
     assert data["debts"] == [
         {"person_name": "Neha", "amount_paise": 30000, "description": "Cab", "category_id": me["cat"]["Transport"], "issues": []}
     ]
+    # Not said how it was paid back: my usual account, shown on the card (not silently Cash).
+    assert data["repayments"][0]["account_name"] == "Kotak"
     assert data["repayments"][0]["owed_paise"] == 20000
     assert data["repayments"][0]["issues"] == []
     assert "I owe: Aaditya ₹200 for Movie ticket" in fake.calls[0]["prompt"]

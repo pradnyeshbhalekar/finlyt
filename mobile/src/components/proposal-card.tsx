@@ -2,7 +2,7 @@
 import { ArrowLeftRight, Check, CircleAlert, HandCoins, Pencil, UserRound, X } from "lucide-react-native";
 import { View } from "react-native";
 
-import { isoDate, whenLabel } from "@/lib/dates";
+import { dayLabel, isoDate, whenLabel } from "@/lib/dates";
 import { formatPaise } from "@/lib/money";
 import type { Account, Category, Proposal } from "@/lib/types";
 
@@ -101,6 +101,7 @@ export function ProposalCard({
             </Txt>
             <Txt tone="muted" className="text-sm">
               {s.txn_label ? "By UPI" : "Cash"}
+              {s.settled_at ? ` · ${dayLabel(isoDate(new Date(s.settled_at)))}` : ""}
             </Txt>
             {s.issues.map((issue, j) => (
               <Txt key={j} tone="warn" className="mt-1 text-sm">
@@ -124,8 +125,15 @@ export function ProposalCard({
               You owe {d.person_name}
             </Txt>
             <Txt tone="muted" className="text-sm">
-              {d.description} · saved as owed, counted when you pay it back
+              {d.description}
+              {d.occurred_at ? ` · ${dayLabel(isoDate(new Date(d.occurred_at)))}` : ""} · saved as owed, counted when you
+              pay it back
             </Txt>
+            {d.issues.map((issue, j) => (
+              <Txt key={j} tone="warn" className="mt-1 text-sm">
+                {issue}
+              </Txt>
+            ))}
           </View>
           <Txt weight="semibold" className="text-base">
             {formatPaise(d.amount_paise)}
@@ -143,7 +151,8 @@ export function ProposalCard({
               You paid {r.person_name} back
             </Txt>
             <Txt tone="muted" className="text-sm">
-              {r.txn_label ? "By UPI" : "Cash"}
+              {r.txn_label ? "By UPI" : `From ${r.account_name ?? "Cash"}`}
+              {r.paid_at ? ` · ${dayLabel(isoDate(new Date(r.paid_at)))}` : ""}
             </Txt>
             {r.issues.map((issue, j) => (
               <Txt key={j} tone="warn" className="mt-1 text-sm">

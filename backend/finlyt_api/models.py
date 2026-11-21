@@ -207,6 +207,12 @@ class Expense(Base):
     import_batch_id: Mapped[int | None] = mapped_column(
         ForeignKey("import_batches.id", ondelete="CASCADE"), index=True
     )
+    # A trip this belongs to, and which part of its budget (services/trips.py). `trip_prepaid`:
+    # this entry is the money paid ahead for that part (a stay's advance), which the part already
+    # counts as paid, so it isn't counted again as spending.
+    trip_id: Mapped[int | None] = mapped_column(ForeignKey("trips.id", ondelete="SET NULL"), index=True)
+    trip_item_id: Mapped[int | None] = mapped_column(ForeignKey("trip_items.id", ondelete="SET NULL"))
+    trip_prepaid: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -545,5 +551,70 @@ class HabitRule(Base):
     baseline_paise_per_week: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     goal_id: Mapped[int | None] = mapped_column(ForeignKey("goals.id", ondelete="SET NULL"))
     decided_on: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+TRIP_KINDS = (
+    "travel", "travel_snacks", "stay", "breakfast", "brunch", "lunch", "snacks", "dinner", "activity", "other",
+)  # fmt: skip
+TRIP_ITEM_STATUSES = ("to_spend", "sorted")
+
+
+class Trip(Base):
+    """A trip with a budget to stay inside (services/trips.py): not an itinerary, just limits."""
+
+    __tablename__ = "trips"
+    __table_args__ = (
+        CheckConstraint("ends_on >= starts_on", name="dates_in_order"),
+        CheckConstraint("people BETWEEN 1 AND 50", name="people_range"),
+        Index("ix_trips_user_starts_on", "user_id", "starts_on"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = _owner()
+    name: Mapped[str] = mapped_column(String(80))
+    place: Mapped[str | None] = mapped_column(String(80))
+    starts_on: Mapped[date] = mapped_column(Date)
+    ends_on: Mapped[date] = mapped_column(Date)
+    # Everyone on the trip, me included: a limit is my share.
+    people: Mapped[int] = mapped_column(SmallInteger, server_default=text("1"))
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+    items: Mapped[list[TripItem]] = relationship(
+        order_by="TripItem.sort_order, TripItem.id", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class TripItem(Base):
+    """One part of a trip's budget: travel, the stay, a meal on a day.
+
+    to_spend: `limit_paise` is my share to stay under; `paid_paise` of it is already paid (a
+    stay's advance). `paid_logged` says whether that payment is among my entries: null means
+    nobody has said yet, so the app asks. sorted: nothing to spend (included, at home, someone
+    else's treat). `estimate`: the limit is Finlyt's estimate, not a number I gave or confirmed.
+    """
+
+    __tablename__ = "trip_items"
+    __table_args__ = (
+        CheckConstraint(one_of("kind", TRIP_KINDS), name="kind"),
+        CheckConstraint(one_of("status", TRIP_ITEM_STATUSES), name="status"),
+        CheckConstraint("limit_paise >= 0", name="limit_not_negative"),
+        CheckConstraint("paid_paise >= 0", name="paid_not_negative"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trip_id: Mapped[int] = mapped_column(ForeignKey("trips.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    day: Mapped[date | None] = mapped_column(Date)  # null: the whole trip
+    label: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(8), server_default=text("'to_spend'"))
+    limit_paise: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    paid_paise: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    paid_logged: Mapped[bool | None] = mapped_column(Boolean)
+    estimate: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    sort_order: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()

@@ -5,11 +5,11 @@
 // the screen keeps it (and a slow reply can notify you); the header's button starts it over.
 import { router, useNavigation } from "expo-router";
 import { ArrowUp, Check, Mic, RotateCcw, Square } from "lucide-react-native";
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Pressable, ScrollView, TextInput, View } from "react-native";
 
-import { Coin, type Mood } from "@/components/brand";
 import { CategoryBadge } from "@/components/category-icon";
+import { FinlytSays, YouSay } from "@/components/chat-bubbles";
 import { Choices } from "@/components/choices";
 import { MemoryUpdates } from "@/components/memory-updates";
 import { KeyboardAware } from "@/components/keyboard";
@@ -40,25 +40,6 @@ function habitReply(d: HabitDecision): string {
 function shortDate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-}
-
-function FinlytSays({ children, mood = "default" }: { children: ReactNode; mood?: Mood }) {
-  return (
-    <View className="mb-3 flex-row items-end gap-2 pr-10">
-      <Coin size={28} variant="bare" mood={mood} />
-      <View className="rounded-3xl rounded-bl-md bg-surface px-4 py-3">{children}</View>
-    </View>
-  );
-}
-
-function YouSay({ text }: { text: string }) {
-  return (
-    <View className="mb-3 self-end rounded-3xl rounded-br-md px-4 py-3" style={{ backgroundColor: BRAND, maxWidth: "82%" }}>
-      <Txt tone="onBrand" className="text-base leading-6">
-        {text}
-      </Txt>
-    </View>
-  );
 }
 
 /** Finlyt's plan, with the limits yours to change before you use it. */

@@ -173,6 +173,10 @@ class MonthNumbers:
     # Everyday spend on the days of the first week that fall in last month (for bigger days).
     before_month_by_day: dict[date, int] = field(default_factory=dict)
     absorbed_by_category: dict[int, int] = field(default_factory=dict)
+    # Trips (services/trips.py): what they still need from this month, and their days. Trip
+    # entries count as spent but never against a day's limit.
+    trips_left: int = 0
+    trip_days: set[date] = field(default_factory=set)
 
     def plan_on(self, day: date) -> SpendingPlan | None:
         current = None
@@ -207,7 +211,7 @@ class MonthNumbers:
             used = min(absorbed.get(item.category_id, 0), item.amount_paise)
             absorbed[item.category_id] = absorbed.get(item.category_id, 0) - used
             left += item.amount_paise - used
-        return left
+        return left + self.trips_left
 
     def everyday_on(self, day: date) -> int:
         return self.flexible_by_day.get(day, 0) if day >= month_start(self.today) else self.before_month_by_day.get(day, 0)
@@ -240,7 +244,10 @@ class MonthNumbers:
         limits, _ = self.day_limits()
         first = month_start(self.today)
         return sum(
-            limit.limit - self.flexible_by_day.get(day, 0)
+            # A day away on a trip adds nothing to the buffer: its spending is the trip's.
+            min(limit.limit - self.flexible_by_day.get(day, 0), 0)
+            if day in self.trip_days
+            else limit.limit - self.flexible_by_day.get(day, 0)
             for day, limit in limits.items()
             if first <= day < self.today
         )
@@ -283,7 +290,10 @@ def load_month(s: Session, user_id: int, today: date) -> MonthNumbers:
         before_start, before_end = ist_day_bounds(first_week, first - timedelta(days=1))
         for occurred_at, share in s.execute(
             select(Expense.occurred_at, Expense.my_share_paise).where(
-                Expense.user_id == user_id, Expense.occurred_at >= before_start, Expense.occurred_at < before_end
+                Expense.user_id == user_id,
+                Expense.occurred_at >= before_start,
+                Expense.occurred_at < before_end,
+                Expense.trip_id.is_(None),
             )
         ).all():
             day = occurred_at.astimezone(IST).date()
@@ -291,13 +301,15 @@ def load_month(s: Session, user_id: int, today: date) -> MonthNumbers:
 
     start, end = ist_day_bounds(first, today)
     expenses = s.execute(
-        select(Expense.occurred_at, Expense.category_id, Expense.my_share_paise)
+        select(Expense.occurred_at, Expense.category_id, Expense.my_share_paise, Expense.trip_id)
         .where(Expense.user_id == user_id, Expense.occurred_at >= start, Expense.occurred_at < end)
         .order_by(Expense.occurred_at, Expense.id)
     ).all()
     room = numbers.planned_by_category()  # what each planned category can still absorb
-    for occurred_at, category_id, share in expenses:
+    for occurred_at, category_id, share, trip_id in expenses:
         numbers.spent += share
+        if trip_id is not None:
+            continue  # the trip's budget covers it, not a planned item or the day's limit
         absorbed = 0
         if category_id is not None and room.get(category_id, 0) > 0:
             absorbed = min(room[category_id], share)
@@ -305,6 +317,9 @@ def load_month(s: Session, user_id: int, today: date) -> MonthNumbers:
             numbers.absorbed_by_category[category_id] = numbers.absorbed_by_category.get(category_id, 0) + absorbed
         day = occurred_at.astimezone(IST).date()
         numbers.flexible_by_day[day] = numbers.flexible_by_day.get(day, 0) + share - absorbed
+    from . import trips
+
+    numbers.trips_left, numbers.trip_days = trips.month_hold(s, user_id, first, last, today)
     return numbers
 
 
@@ -355,6 +370,7 @@ def status(s: Session, user_id: int, today: date) -> dict[str, Any]:
         "spent_month_paise": n.spent,
         "planned_total_paise": n.planned_total,
         "planned_left_paise": n.planned_left,
+        "trips_left_paise": n.trips_left,
         "planned_items": items,
         "plan": plan_json(plan) if plan else None,
         "today_spent_paise": today_spent,
@@ -500,7 +516,7 @@ def resolve_plan(s: Session, user_id: int, today: date, g) -> dict[str, Any]:
                 "category_id": categories.get(item.category.strip().lower()) or categories.get("other"),
             }
         )
-    _add_commitments(s, user_id, items, categories)
+    _add_commitments(s, user_id, items, categories, issues)
     budget = to_paise(g.monthly_budget) if g.monthly_budget else (n.budget.amount_paise if n.budget else None)
     if not budget or budget <= 0:
         raise ApiError(422, "no_budget", "There's no monthly budget yet")
@@ -511,7 +527,7 @@ def resolve_plan(s: Session, user_id: int, today: date, g) -> dict[str, Any]:
             room[item["category_id"]] += item["amount_paise"]
     planned_left = sum(i["amount_paise"] for i in items if i["category_id"] is None) + sum(
         max(total - n.absorbed_by_category.get(cid, 0), 0) for cid, total in room.items()
-    )
+    ) + n.trips_left
     suggested = n.suggested_daily_limit(budget, planned_left) or 0
     daily = floor10(to_paise(g.daily_limit)) if g.daily_limit else suggested
     if daily <= 0:
@@ -538,9 +554,13 @@ def resolve_plan(s: Session, user_id: int, today: date, g) -> dict[str, Any]:
     }
 
 
-def _add_commitments(s: Session, user_id: int, items: list[dict[str, Any]], categories: dict[str, int]) -> None:
+def _add_commitments(
+    s: Session, user_id: int, items: list[dict[str, Any]], categories: dict[str, int], issues: list[str] | None = None
+) -> None:
     """Every active commitment is set aside each month, at its current amount (or what's left
-    of it, if that's less), whether or not the AI listed it."""
+    of it, if that's less), whether or not the AI listed it. A planned item with the commitment's
+    own name is the commitment. One whose name only looks like it is left alone and pointed out:
+    whether they're the same thing is mine to say."""
     from . import memory
 
     for c in memory.active_commitments(s, user_id):
@@ -549,10 +569,16 @@ def _add_commitments(s: Session, user_id: int, items: list[dict[str, Any]], cate
         if left is not None and left <= 0:
             continue
         amount = min(c.monthly_paise, left) if left is not None else c.monthly_paise
-        title = c.title.lower()
-        existing = next(
-            (i for i in items if title in i["description"].lower() or i["description"].lower() in title), None
-        )
+        title = " ".join(c.title.lower().split())
+        existing = next((i for i in items if " ".join(i["description"].lower().split()) == title), None)
+        if existing is None and issues is not None:
+            for alike in items:
+                name = alike["description"].lower()
+                if title in name or name in title:
+                    issues.append(
+                        f"“{alike['description']}” looks like your commitment “{c.title}”. Both are set aside: "
+                        "if they're the same thing, tell Finlyt to drop one"
+                    )
         if existing is not None:
             existing["amount_paise"] = amount
             existing["description"] = c.title

@@ -169,7 +169,7 @@ def test_memory_can_be_seen_and_corrected(client, me):
     assert resp.status_code == 201
     c = resp.get_json()["commitments"][0]
     assert c["monthly_paise"] == 3000_00
-    assert c["match_words"] == ["laptop", "sister"]  # picked from the title
+    assert c["match_words"] == []  # never made up from the title: Finlyt asks for them instead
 
     resp = client.put("/api/memory/income", json={"monthly_income_paise": 55000_00})
     assert resp.get_json()["commitments"][0]["monthly_paise"] == 6000_00
@@ -260,3 +260,19 @@ def test_possible_duplicates_from_overlapping_imports(client, me):
     assert len(groups) == 1
     assert groups[0]["total_paise"] == 2360_00
     assert sorted(i["description"] for i in groups[0]["items"]) == ["Groceries", "Groceries at DMart"]
+
+
+def test_commitment_payments_count_only_by_words_i_gave(client, me):
+    """Match words aren't made up from the title, and a word matches whole words only."""
+    resp = client.post("/api/memory/commitments", json={
+        "title": "Sister, for the laptop", "monthly_paise": 3000_00, "total_paise": 24000_00,
+    })
+    c = resp.get_json()["commitments"][0]
+    spend(client, me, "2026-11-01", "Shopping", 900, "Laptop bag")
+    assert client.get("/api/memory").get_json()["commitments"][0]["paid_paise"] == 0
+
+    resp = client.patch(f"/api/memory/commitments/{c['id']}", json={"match_words": ["sister"]})
+    assert resp.status_code == 200, resp.get_json()
+    spend(client, me, "2026-11-02", "Gifts", 3000, "Paid sister for laptop")
+    spend(client, me, "2026-11-03", "Gifts", 400, "Sisters day cake")
+    assert client.get("/api/memory").get_json()["commitments"][0]["paid_paise"] == 3000_00

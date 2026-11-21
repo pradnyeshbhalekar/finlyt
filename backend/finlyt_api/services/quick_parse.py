@@ -32,7 +32,10 @@ COMPLEX = re.compile(
     r"\+|%|\b(?:owes?|owed|split|share|half|with|saath|sath|dena|dene|dega|degi|deni|lent|lend|"
     r"borrow\w*|back|wapas|vapas|return\w*|refund\w*|plus|extra|more|baaki|baki|bacha|remaining|"
     r"yesterday|kal|parso|morning|subah|night|raat|evening|sham|shaam|afternoon|dopahar|last|"
-    r"treat|transfer\w*|atm|withdr\w*|salary|received|got|mila|mili|income|each|per|every)\b",
+    r"treat|transfer\w*|atm|withdr\w*|salary|received|got|mila|mili|income|each|per|every|"
+    r"mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|"
+    r"somvar|mangalvar|budhvar|guruvar|shukravar|shanivar|ravivar|parson|narso|pichle|pichla|hafte|hafta|"
+    r"week|weekend|ago|tomorrow|earlier|before|day|din|date|tarikh)\b",
     re.IGNORECASE,
 )
 
@@ -166,8 +169,14 @@ def _item(
     amounts: list[int] = []
     accounts_named: set[int] = set()
     words: list[str] = []
-    for token in tokens:
+    for position, token in enumerate(tokens):
         token = token.strip(".!?:")
+        if token in ("for", "ke", "ko") and position + 1 < len(tokens):
+            # "lunch 300 for amit": if what follows isn't something I buy, it may be a person
+            # (who then owes me, or whom I treated). That needs understanding, not a guess.
+            after = tokens[position + 1].strip(".!?:")
+            if after not in CATEGORY_OF and after not in FILLER and _amount(after) is None and after not in CURRENCY_WORDS:
+                return None
         if not token or token in CURRENCY_WORDS:
             continue
         if (paise := _amount(token)) is not None:

@@ -167,7 +167,7 @@ MEMORY_TOOLS = [
                 "match_words": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Words that appear when I log paying it, e.g. ['sister', 'didi']",
+                    "description": "Words I said I use when I log paying it, e.g. ['sister', 'didi']. Never make them up: leave out if I didn't say, and ask me",
                 },
                 "notes": {"type": "string"},
             },

@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import time
+from functools import partial
 from typing import Callable, Iterator, Protocol
 
 import httpx
@@ -116,6 +117,7 @@ class GSettlement(BaseModel):
     person: str
     amount: float = Field(description="Rupees")
     txn: str | None = Field(description="The credit transaction label it came in as, or null for cash")
+    time: str | None = Field(default=None, description='When they paid, "YYYY-MM-DD HH:MM" in IST, if I said; else null')
 
 
 class GOwe(BaseModel):
@@ -123,12 +125,17 @@ class GOwe(BaseModel):
     amount: float = Field(description="Rupees I owe them")
     description: str = Field(description="What it was for, e.g. 'Movie ticket'")
     category: str = Field(description="Exactly one of my category names")
+    time: str | None = Field(default=None, description='When it happened, "YYYY-MM-DD HH:MM" in IST, if I said; else null')
 
 
 class GRepay(BaseModel):
     person: str = Field(description="Whom I paid back")
     amount: float = Field(description="Rupees")
-    txn: str | None = Field(description="The debit transaction label it went out as, or null for cash")
+    txn: str | None = Field(description="The debit transaction label it went out as, or null if none")
+    account: str | None = Field(
+        default=None, description="With no transaction: the exact name of the account I paid from (Cash only if I said cash)"
+    )
+    time: str | None = Field(default=None, description='When I paid, "YYYY-MM-DD HH:MM" in IST, if I said; else null')
 
 
 class GTxnNote(BaseModel):
@@ -197,7 +204,7 @@ class GCommitment(BaseModel):
     total: float | None = Field(default=None, description="If it pays something off: the whole amount")
     already_paid: float | None = Field(default=None, description="Paid before I told you")
     rules: list[GIncomeRule] = Field(default_factory=list, description="How the amount changes with my income")
-    match_words: list[str] = Field(default_factory=list, description="Words that show up when I log paying it")
+    match_words: list[str] = Field(default_factory=list, description="Words I said I use when I log paying it. Never make them up: empty if I didn't say")
     notes: str | None = None
 
 
@@ -245,6 +252,51 @@ class Planner(Protocol):
     def __call__(self, *, system: str, messages: list[tuple[str, str]]) -> tuple[GPlanTurn, str]:
         """`messages` are (role, text) with role "user" or "finlyt". Returns the turn and model."""
         ...
+
+
+class GFuel(BaseModel):
+    """Driving or riding: the app works the cost out from these. Only numbers I gave or confirmed."""
+
+    distance_km: float = Field(description="Kilometres this part covers in all (both ways if it is the round trip)")
+    mileage_kmpl: float = Field(description="My vehicle's kilometres per litre, as I told you")
+    fuel_price: float = Field(description="Rupees per litre, as I told you")
+    tolls: float = Field(default=0, description="Tolls and parking in rupees for this part, 0 if none")
+    sharing: int = Field(default=1, description="How many people split the fuel, me included")
+
+
+class GTripItem(BaseModel):
+    kind: str = Field(
+        description="travel, travel_snacks (timepass snacks on the way), stay, breakfast, brunch, lunch, "
+        "snacks (evening snacks), dinner, activity or other"
+    )
+    day: str | None = Field(default=None, description='"YYYY-MM-DD", or null for the whole trip (the stay, a round trip)')
+    label: str = Field(description="Short, e.g. 'Ferry there and back', 'Lunch', 'Stay'")
+    status: str = Field(description="to_spend, or sorted when I told you it needs no money from me")
+    limit: float = Field(default=0, description="My share to stay under, in rupees. 0 when sorted")
+    paid: float = Field(default=0, description="How much of it I told you I have already paid, in rupees")
+    paid_logged: bool | None = Field(
+        default=None, description="Whether that payment is already among my Finlyt entries: only if I said, else null"
+    )
+    estimate: bool = Field(default=False, description="True when the limit is your estimate, false when I gave the number")
+    fuel: GFuel | None = Field(default=None, description="For driving or riding only, once I gave the numbers; else null")
+
+
+class GTripTurn(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_all_required)
+
+    reply: str = Field(description="What Finlyt says next: one to three short sentences")
+    options: list[str] = Field(
+        default_factory=list,
+        description="If the reply asks me something: 2-4 short answers I could tap, most likely first. Else empty.",
+    )
+    ready: bool = Field(description="True only when nothing is left to ask and the budget can be shown")
+    name: str | None = Field(description="Short name for the trip, e.g. 'Alibaug trip'")
+    place: str | None = Field(description="Where the trip is to")
+    starts_on: str | None = Field(description='"YYYY-MM-DD" of the day I leave, if I said')
+    ends_on: str | None = Field(description='"YYYY-MM-DD" of the day I am back, if I said')
+    people: int | None = Field(description="How many of us are going, me included, if I said")
+    total_cap: float | None = Field(description="The most I want the whole trip to cost me in rupees, only if I said")
+    items: list[GTripItem] = Field(description="Every part of the trip's budget so far")
 
 
 class _Gemini:
@@ -349,7 +401,14 @@ class GeminiProposer(_Gemini):
 
 
 class GeminiPlanner(_Gemini):
-    def __call__(self, *, system: str, messages: list[tuple[str, str]]) -> tuple[GPlanTurn, str]:
+    def __call__(
+        self,
+        *,
+        system: str,
+        messages: list[tuple[str, str]],
+        schema: type[BaseModel] = GPlanTurn,
+        opening: str = "(Check-in started.)",
+    ):
         from google.genai import types
 
         contents = [
@@ -359,10 +418,8 @@ class GeminiPlanner(_Gemini):
             for role, text in messages
         ]
         if not contents or contents[0].role != "user":
-            contents.insert(
-                0, types.Content(role="user", parts=[types.Part.from_text(text="(Check-in started.)")])
-            )
-        return self._generate(system=system, contents=contents, schema=GPlanTurn)
+            contents.insert(0, types.Content(role="user", parts=[types.Part.from_text(text=opening)]))
+        return self._generate(system=system, contents=contents, schema=schema)
 
 
 # ── Groq: the fallback when Gemini is busy, rate-limited or down ─────────────
@@ -570,20 +627,27 @@ class FallbackPlanner:
         self.gemini = gemini
         self.groq = groq
 
-    def __call__(self, *, system: str, messages: list[tuple[str, str]]) -> tuple[GPlanTurn, str]:
+    def __call__(
+        self,
+        *,
+        system: str,
+        messages: list[tuple[str, str]],
+        schema: type[BaseModel] = GPlanTurn,
+        opening: str = "(Check-in started.)",
+    ):
         failure: ApiError | None = None
         if self.gemini is not None:
             try:
-                return self.gemini(system=system, messages=messages)
+                return self.gemini(system=system, messages=messages, schema=schema, opening=opening)
             except ApiError as e:
                 failure = e
         if self.groq is not None:
             if failure is not None:
-                log.warning("Gemini failed (%s); trying Groq for the check-in", failure.code)
+                log.warning("Gemini failed (%s); trying Groq for the chat", failure.code)
             chat = [{"role": "assistant" if role == "finlyt" else "user", "content": text} for role, text in messages]
             if not chat or chat[0]["role"] != "user":
-                chat.insert(0, {"role": "user", "content": "(Check-in started.)"})
-            return self.groq.generate(system=system, messages=chat, schema=GPlanTurn)
+                chat.insert(0, {"role": "user", "content": opening})
+            return self.groq.generate(system=system, messages=chat, schema=schema)
         raise failure or ApiError(503, "not_configured", "No AI model is set up on the server")
 
 
@@ -856,3 +920,23 @@ def get_planner() -> Planner:
             gemini.handoff = groq is not None
         extensions["finlyt.planner"] = FallbackPlanner(gemini, groq)
     return extensions["finlyt.planner"]
+
+
+class TripPlanner(Protocol):
+    def __call__(self, *, system: str, messages: list[tuple[str, str]]) -> tuple[GTripTurn, str]:
+        """The trip budget chat: `messages` as for the check-in. Returns the turn and model."""
+        ...
+
+
+def get_trip_planner() -> TripPlanner:
+    """The same models as the check-in, answering in the trip chat's shape. Tests put a fake here."""
+    extensions = current_app.extensions
+    if "finlyt.trip_planner" not in extensions:
+        settings, groq = _providers()
+        gemini = GeminiPlanner(settings) if settings.gemini_api_key else None
+        if gemini is not None:
+            gemini.handoff = groq is not None
+        extensions["finlyt.trip_planner"] = partial(
+            FallbackPlanner(gemini, groq), schema=GTripTurn, opening="(Trip planning started.)"
+        )
+    return extensions["finlyt.trip_planner"]

@@ -186,3 +186,22 @@ def test_chat_keeps_talking_until_ready(client, me, planner, monkeypatch):
 
     planner.turn = turn(monthly_budget=None)  # ready, but no budget anywhere yet
     assert client.post("/api/plan/chat", json={"messages": []}).get_json()["plan"] is None
+
+
+def test_a_planned_item_that_only_looks_like_a_commitment_is_pointed_out(client, app, me, monkeypatch):
+    on(monkeypatch, date(2026, 11, 20))
+    client.post("/api/memory/commitments", json={"title": "Sister, for the laptop", "monthly_paise": 3000_00})
+    app.extensions["finlyt.planner"] = lambda *, system, messages: (
+        GPlanTurn(
+            reply="Here's the plan.", ready=True, monthly_budget=30000, daily_limit=500, summary="",
+            planned_items=[GPlannedItem(description="Laptop", amount=8000, date=None, category="Shopping")],
+        ),
+        "fake",
+    )  # fmt: skip
+    plan = client.post("/api/plan/chat", json={"messages": [{"role": "user", "text": "30k, a laptop for 8k"}]}).get_json()["plan"]
+    # Both are kept (the new laptop isn't overwritten by the commitment), and it's said.
+    assert sorted((i["description"], i["amount_paise"]) for i in plan["planned_items"]) == [
+        ("Laptop", 8000_00),
+        ("Sister, for the laptop", 3000_00),
+    ]
+    assert any("looks like your commitment" in issue for issue in plan["issues"])

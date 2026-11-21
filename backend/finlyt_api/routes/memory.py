@@ -79,6 +79,8 @@ def change_commitment(commitment_id: int):
         c.paid_before_paise = data.paid_before_paise
     if data.rules is not None:
         c.rules = [r.model_dump() for r in data.rules]
+    if data.match_words is not None:
+        c.match_words = sorted({w.strip().lower()[:40] for w in data.match_words if w.strip()})
     if data.active is not None:
         c.active = data.active
     return _done(s, user_id)

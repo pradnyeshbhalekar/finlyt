@@ -178,6 +178,8 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
           }}
         />
         <Stack.Screen name="plan/chat" options={{ ...header, title: "Check-in" }} />
+        <Stack.Screen name="trip/chat" options={{ ...header, title: "Trip budget" }} />
+        <Stack.Screen name="trip/[id]" options={{ ...header, title: "Trip" }} />
         <Stack.Screen name="log/review" options={{ ...header, title: "Check entries" }} />
         <Stack.Screen name="expense/edit" options={{ ...header, presentation: "modal", title: "Edit entry" }} />
         <Stack.Screen

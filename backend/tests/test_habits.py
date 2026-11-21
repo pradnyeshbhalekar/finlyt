@@ -190,7 +190,7 @@ def test_food_delivery_waits_to_be_asked(client, me):
     q = client.get("/api/habits/question").get_json()["question"]
     assert q["key"] == "food delivery"
     meals = q["options"][0]
-    assert meals["label"] == "It's how I get my meals"
+    assert meals["label"].startswith("It's how I get my meals (₹")  # the amount it sets is on the button
     resp = client.put(
         f"/api/habits/{quote(q['key'])}", json={k: v for k, v in meals.items() if k != "label"}
     ).get_json()

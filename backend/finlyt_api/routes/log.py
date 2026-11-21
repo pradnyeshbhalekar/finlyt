@@ -11,7 +11,7 @@ from ..db import get_session
 from ..errors import ApiError
 from ..gemini import get_proposer
 from ..schemas import LogCommitIn, ProposeIn
-from ..services import habits, proposals, quick_parse, sms_paste
+from ..services import habits, proposals, quick_parse, sms_paste, trips
 from ..timeutil import now_utc, today_ist
 from ..validation import parse_body
 
@@ -87,8 +87,10 @@ def propose():
         )
     answer = proposals.use_picked_txn(ctx, answer, data.text)
     result = proposals.resolve(s, user_id, ctx, answer, now=now)
-    if issues and result["expenses"]:
-        result["expenses"][0]["issues"].extend(issues)
+    if issues:
+        became = result["expenses"] or result["settlements"] or result.get("repayments") or []
+        if became:
+            became[0]["issues"].extend(issues)
     result["model"] = model
     return result
 
@@ -133,7 +135,8 @@ def receipt():
         images=images,
     )
     # One receipt is one expense, paid in full by me: who owes what is asked on the phone.
-    if len(answer.expenses) > 1:
+    dropped = len(answer.expenses) - 1
+    if dropped > 0:
         answer = answer.model_copy(update={"expenses": answer.expenses[:1]})
     answer = answer.model_copy(
         update={
@@ -146,6 +149,10 @@ def receipt():
         }
     )
     result = proposals.resolve(s, user_id, ctx, answer, now=now)
+    if dropped > 0 and result["expenses"]:
+        result["expenses"][0]["issues"].append(
+            "The scan looked like more than one bill. Only the first was read: check the total, or scan them one at a time."
+        )
     result["model"] = model
     return result
 
@@ -159,4 +166,5 @@ def commit():
     result = proposals.commit(s, user_id, data)
     s.commit()
     result["habits"] = habits.alerts_after_save(s, user_id, result["expense_ids"], today_ist())
+    result["trip"] = trips.after_save_safely(s, user_id, result["expense_ids"], today_ist())
     return result, 201

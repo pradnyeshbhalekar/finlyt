@@ -47,6 +47,8 @@ def expense_json(e: Expense) -> dict[str, Any]:
         "note_raw": e.note_raw,
         "source": e.source,
         "import_batch_id": e.import_batch_id,
+        "trip_id": e.trip_id,
+        "trip_item_id": e.trip_item_id,
         "payments": [
             {
                 "id": p.id,

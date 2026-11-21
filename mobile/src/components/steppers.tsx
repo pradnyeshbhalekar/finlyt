@@ -33,7 +33,8 @@ function RoundButton({
   );
 }
 
-/** A rupee amount with − and +, which you can also tap and type. Rounded to ₹10. */
+/** A rupee amount with − and +, which you can also tap and type. Rounded to ₹10, unless `exact`
+ * (a fare of ₹135 stays ₹135). */
 export function AmountStepper({
   label,
   hint,
@@ -41,6 +42,7 @@ export function AmountStepper({
   min,
   step,
   onChange,
+  exact = false,
 }: {
   label: string;
   hint?: string;
@@ -48,13 +50,14 @@ export function AmountStepper({
   min: number;
   step: number;
   onChange: (paise: number) => void;
+  exact?: boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   function commit() {
     if (draft === null) return;
     const rupees = parseInt(draft.replace(/\D/g, ""), 10);
     setDraft(null);
-    if (!Number.isNaN(rupees)) onChange(Math.max(min, Math.round(rupees / 10) * 1000));
+    if (!Number.isNaN(rupees)) onChange(Math.max(min, exact ? rupees * 100 : Math.round(rupees / 10) * 1000));
   }
   return (
     <View className="flex-row items-center gap-2 py-2">

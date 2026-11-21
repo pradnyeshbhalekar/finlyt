@@ -94,6 +94,7 @@ export default function AddExpense() {
         questions: [],
         undoable: true,
         habits: expense.habits,
+        trip: expense.trip,
       });
     } catch (e) {
       setError((e as Error).message);

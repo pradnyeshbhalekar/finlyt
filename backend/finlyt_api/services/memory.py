@@ -9,6 +9,8 @@ raise updates it. Every check-in sets each active commitment aside as a planned 
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -53,9 +55,16 @@ def amount_for(c: Commitment, income_paise: int | None) -> int:
     return best if best else c.monthly_paise
 
 
+def mentions(column, words: list[str]):
+    """Rows whose text has one of the words as a whole word: "laptop" is in "paid sister for
+    laptop", not in "laptops" or "laptopbag". Case doesn't matter."""
+    return [column.op("~*")(rf"\m{re.escape(w.strip())}\M") for w in words if w.strip()]
+
+
 def paid_so_far(s: Session, user_id: int, c: Commitment) -> int:
     """Paid towards it: what was paid before Finlyt, plus logged expenses since it started whose
-    description or my words mention one of its match words."""
+    description or my words mention one of its match words (the words I said I use when I log
+    paying it: without any, nothing is counted, because guessing them counts the wrong entries)."""
     paid = c.paid_before_paise
     if not c.match_words:
         return paid
@@ -69,7 +78,7 @@ def paid_so_far(s: Session, user_id: int, c: Commitment) -> int:
             Expense.user_id == user_id,
             Expense.occurred_at >= lo,
             Expense.occurred_at < hi,
-            or_(*[Expense.description.ilike(f"%{w}%") for w in words], *[Expense.note_raw.ilike(f"%{w}%") for w in words]),
+            or_(*mentions(Expense.description, words), *mentions(Expense.note_raw, words)),
         )
     ).all()
     return paid + sum(shares)
@@ -276,21 +285,28 @@ def save_commitment(
     if match_words is not None:
         c.match_words = sorted({w.strip().lower()[:40] for w in match_words if w.strip()})
     elif is_new:
-        c.match_words = sorted({w for w in title.lower().replace(",", " ").split() if len(w) > 3})[:4]
+        c.match_words = []  # never made up from the title: I'm asked for them instead (below)
     if notes is not None:
         c.notes = notes.strip() or None
     if starts_on is not None:
         c.starts_on = starts_on.replace(day=1)
     c.active = True
-    # The income rule wins over a stated amount when income is known.
-    current = amount_for(c, income(s, user_id))
-    c.monthly_paise = current
+    # The amount I just stated is kept. If my income rule says something else at my income, that
+    # isn't settled by picking one: it's said, so I can correct it.
+    by_rule = amount_for(c, income(s, user_id))
     s.flush()
     if before is not None and before == tuple(getattr(c, f) for f in fields):
         return c, None
     what = f"{c.title}: {rupees(c.monthly_paise)} a month"
     if c.total_paise:
         what += f", {rupees(c.total_paise)} in all"
+    if by_rule != c.monthly_paise:
+        what += (
+            f". Your rule for your income says {rupees(by_rule)}, but you said {rupees(c.monthly_paise)}, so that's kept: "
+            f"tell me if it should be {rupees(by_rule)}"
+        )
+    if not c.match_words:
+        what += ". Tell me what you write when you log paying it (like “sister”), so those payments are counted"
     return c, Update("commitment", ("Remembered " if is_new else "Updated ") + what)
 
 

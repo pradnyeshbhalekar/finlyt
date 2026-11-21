@@ -119,6 +119,8 @@ export type ProposedSettlement = {
   bank_txn_id: number | null;
   txn_label: string | null;
   owed_paise: number;
+  /** When they paid: what I said, the bank credit's time, or now. */
+  settled_at?: string;
   issues: string[];
 };
 
@@ -138,10 +140,17 @@ export type Proposal = {
 };
 
 export type LogCommit = {
-  debts?: { person_name: string; amount_paise: number; description: string; category_id: number | null; note_raw?: string | null }[];
-  repayments?: { person_name: string; amount_paise: number; bank_txn_id: number | null }[];
+  debts?: {
+    person_name: string;
+    amount_paise: number;
+    description: string;
+    category_id: number | null;
+    note_raw?: string | null;
+    occurred_at?: string;
+  }[];
+  repayments?: { person_name: string; amount_paise: number; bank_txn_id: number | null; account_id?: number; paid_at?: string }[];
   expenses: NewExpense[];
-  settlements: { person_name: string; amount_paise: number; bank_txn_id: number | null }[];
+  settlements: { person_name: string; amount_paise: number; bank_txn_id: number | null; settled_at?: string }[];
   transfers: number[];
   ignored: number[];
 };
@@ -153,6 +162,8 @@ export type LogCommitResult = {
   ignored_count: number;
   /** Small-habit lines for what was just saved (older servers leave it out). */
   habits?: HabitAlert[];
+  /** For entries saved on a trip's days: the part each went against, or a question about it. */
+  trip?: TripNote[];
 };
 
 // ── Planning: monthly budget, Sunday check-in, daily limit ──────────────────
@@ -250,6 +261,8 @@ export type ProposedDebt = {
   amount_paise: number;
   description: string;
   category_id: number | null;
+  /** When it happened: what I said, or now. */
+  occurred_at?: string;
   issues: string[];
 };
 
@@ -258,6 +271,10 @@ export type ProposedRepayment = {
   amount_paise: number;
   bank_txn_id: number | null;
   txn_label: string | null;
+  /** With no bank payment: the account it's saved as paid from (my usual one unless I said). */
+  account_id?: number | null;
+  account_name?: string | null;
+  paid_at?: string;
   owed_paise: number;
   issues: string[];
 };
@@ -660,4 +677,108 @@ export type FeedbackIn = {
   message: string;
   app_version: string | null;
   device: string | null;
+};
+
+// ── Trip budgets: limits to stay inside for a trip (backend services/trips.py) ──
+
+export type TripKind =
+  | "travel"
+  | "travel_snacks"
+  | "stay"
+  | "breakfast"
+  | "brunch"
+  | "lunch"
+  | "snacks"
+  | "dinner"
+  | "activity"
+  | "other";
+
+/** One part of a trip's budget, as Finlyt proposes it or as I send it to be saved. */
+export type TripItemDraft = {
+  kind: TripKind;
+  /** YYYY-MM-DD, or null for the whole trip (the stay, a round trip). */
+  day: string | null;
+  label: string;
+  /** sorted: nothing to spend (included, at home, someone else's). */
+  status: "to_spend" | "sorted";
+  limit_paise: number;
+  /** How much of the limit is already paid (a stay's advance). */
+  paid_paise: number;
+  /** Is that payment among my entries? null: nobody has said, so the app asks. */
+  paid_logged: boolean | null;
+  /** The limit is Finlyt's estimate, not a number I gave or confirmed. */
+  estimate: boolean;
+};
+
+export type TripItem = TripItemDraft & { id: number; spent_paise: number; left_paise: number };
+
+/** The budget Finlyt proposes at the end of the trip chat. `issues` is everything still unknown. */
+export type ProposedTrip = {
+  name: string;
+  place: string | null;
+  starts_on: string;
+  ends_on: string;
+  people: number;
+  people_known: boolean;
+  items: TripItemDraft[];
+  total_paise: number;
+  paid_paise: number;
+  to_pay_paise: number;
+  cap_paise: number | null;
+  month: { available_paise: number; left_after_paise: number } | null;
+  issues: string[];
+};
+
+export type TripTurn = { reply: string; options: string[]; trip: ProposedTrip | null; model: string };
+
+export type TripQuestion = { item_id: number; kind: "paid_logged" | "no_limit" | "estimate"; text: string };
+
+export type TripEntry = {
+  id: number;
+  description: string;
+  my_share_paise: number;
+  total_paise: number;
+  occurred_at: string;
+  category_id: number | null;
+  trip_item_id: number | null;
+  trip_prepaid: boolean;
+};
+
+export type TripSummary = {
+  id: number;
+  name: string;
+  place: string | null;
+  starts_on: string;
+  ends_on: string;
+  people: number;
+  notes: string | null;
+  state: "upcoming" | "active" | "done";
+  limit_paise: number;
+  paid_paise: number;
+  spent_paise: number;
+  other_spent_paise: number;
+  /** Limits minus what's paid and spent; negative when the trip is over its budget. */
+  left_paise: number;
+  question_count: number;
+};
+
+export type Trip = TripSummary & {
+  items: TripItem[];
+  questions: TripQuestion[];
+  entries: TripEntry[];
+  /** Entries on the trip's days that aren't in any trip. */
+  other_entries: TripEntry[];
+};
+
+export type TripOption = { trip_id: number | null; trip_item_id: number | null; label: string };
+
+/** After saving an entry on a trip day: where it went (`tagged`), or a question with parts to tap. */
+export type TripNote = {
+  expense_id: number;
+  trip_id: number;
+  trip_name: string;
+  description: string;
+  kind: "tagged" | "ask";
+  text: string;
+  options: TripOption[];
 };

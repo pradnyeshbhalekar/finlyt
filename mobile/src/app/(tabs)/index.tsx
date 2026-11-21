@@ -24,6 +24,7 @@ import { ReadingCard } from "@/components/reading-card";
 import { useTabBarHeight } from "@/components/tab-bar";
 import { ToLog } from "@/components/to-log";
 import { TourTarget } from "@/components/tour";
+import { TripAsk } from "@/components/trip-ask";
 import { Icon, Screen, SectionLabel, Txt } from "@/components/ui";
 import { useAppUpdate } from "@/lib/app-updates";
 import { isoDate, moveToDay, startOfMonth } from "@/lib/dates";
@@ -71,7 +72,7 @@ export default function Home() {
   // From the "Log an expense" widget: finlyt:///?compose=type or ?compose=voice.
   const { compose } = useLocalSearchParams<{ compose?: string }>();
   const prefs = usePrefs();
-  const { pending, saved, notice, text, txn } = useLogDraft();
+  const { pending, saved, notice, text, txn, tripAsks } = useLogDraft();
 
   const now = new Date();
   const today = isoDate(now);
@@ -107,13 +108,15 @@ export default function Home() {
 
   // A line about a small habit, if what was saved touched one (per Settings → Habit alerts).
   const habitLine = saved ? pickAlert(saved.habits, prefs.habitAlerts) : null;
+  // How a part of a trip is going, when what was saved went against one.
+  const tripLine = saved?.trip?.find((n) => n.kind === "tagged")?.text ?? null;
 
   // The "Saved" toast goes away on its own, a little later when it has a habit to mention.
   useEffect(() => {
     if (!saved) return;
-    const timer = setTimeout(() => logDraft.clearSaved(), habitLine ? 10000 : 8000);
+    const timer = setTimeout(() => logDraft.clearSaved(), habitLine || tripLine ? 10000 : 8000);
     return () => clearTimeout(timer);
-  }, [saved, habitLine]);
+  }, [saved, habitLine, tripLine]);
 
   const accounts = new Map((meta.data?.accounts ?? []).map((a) => [a.id, a]));
   // Help the speech recognizer with names it wouldn't guess: accounts, people, common places.
@@ -142,6 +145,7 @@ export default function Home() {
       questions: proposal.questions,
       undoable: isUndoable(body),
       habits: result.habits,
+      trip: result.trip,
     });
   }
 
@@ -440,7 +444,11 @@ export default function Home() {
                 <Txt weight="medium" tone="inverse">
                   {saved.message}
                 </Txt>
-                {habitLine ? (
+                {tripLine ? (
+                  <Txt tone="inverse" className="text-xs opacity-80" numberOfLines={2}>
+                    {tripLine}
+                  </Txt>
+                ) : habitLine ? (
                   <Txt tone="inverse" className="text-xs opacity-80" numberOfLines={2}>
                     {habitLine}
                   </Txt>
@@ -464,6 +472,8 @@ export default function Home() {
               ) : null}
             </Animated.View>
           ) : null}
+
+          {tripAsks[0] ? <TripAsk key={tripAsks[0].expense_id} note={tripAsks[0]} more={tripAsks.length - 1} /> : null}
 
           {notice ? (
             <Animated.View entering={FadeIn.duration(200)} className="mb-2 flex-row items-start gap-2 rounded-2xl bg-surface px-4 py-3">

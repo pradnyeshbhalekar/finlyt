@@ -3,7 +3,7 @@
 // share it.
 import { useSyncExternalStore } from "react";
 
-import type { BankTxnItem, HabitAlert, Proposal } from "./types";
+import type { BankTxnItem, HabitAlert, Proposal, TripNote } from "./types";
 
 export type VoiceNote = { uri: string; ms: number };
 /** Gemini's reading of `input`, waiting to be checked. */
@@ -17,6 +17,8 @@ export type Saved = {
   undoable: boolean;
   /** Small-habit lines the server sent back; Home shows one, per the alert setting. */
   habits?: HabitAlert[];
+  /** For entries saved on a trip's days: the part each went against, or a question about it. */
+  trip?: TripNote[];
 };
 
 type State = {
@@ -28,9 +30,11 @@ type State = {
   notice: string | null;
   /** The bank payment the composer is asking about, if one is picked. */
   txn: BankTxnItem | null;
+  /** Entries saved on a trip's days whose part isn't known: asked on Home until answered. */
+  tripAsks: TripNote[];
 };
 
-let state: State = { text: "", note: null, pending: null, saved: null, notice: null, txn: null };
+let state: State = { text: "", note: null, pending: null, saved: null, notice: null, txn: null, tripAsks: [] };
 const listeners = new Set<() => void>();
 
 function set(next: Partial<State>) {
@@ -60,14 +64,20 @@ export const logDraft = {
     set({ text: state.pending?.input ?? state.text, pending: null });
   },
   saved(saved: Saved) {
-    set({ saved, pending: null, text: "", note: null, notice: null, txn: null });
+    const asks = (saved.trip ?? []).filter((n) => n.kind === "ask");
+    set({ saved, pending: null, text: "", note: null, notice: null, txn: null, tripAsks: [...state.tripAsks, ...asks] });
   },
   /** After Undo: bring the words back so they can be fixed and sent again. */
   undone() {
-    set({ text: state.saved?.input ?? "", saved: null });
+    const gone = new Set(state.saved?.expenseIds ?? []);
+    set({ text: state.saved?.input ?? "", saved: null, tripAsks: state.tripAsks.filter((n) => !gone.has(n.expense_id)) });
   },
   clearSaved() {
     set({ saved: null });
+  },
+  /** A trip question was answered, or put off. */
+  tripAnswered(expenseId: number) {
+    set({ tripAsks: state.tripAsks.filter((n) => n.expense_id !== expenseId) });
   },
   get(): State {
     return state;

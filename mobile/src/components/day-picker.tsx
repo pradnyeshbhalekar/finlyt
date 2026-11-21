@@ -33,7 +33,7 @@ export function DayChips({ value, onPick }: { value: string; onPick: (day: strin
   const [earlier, setEarlier] = useState(false);
   const today = daysAgo(0);
   const yesterday = daysAgo(1);
-  const other = value !== today && value !== yesterday;
+  const other = value !== "" && value !== today && value !== yesterday; // "": no day picked yet
   return (
     <View className="flex-row flex-wrap items-center gap-2">
       <Chip label="Today" selected={value === today} onPress={() => onPick(today)} />

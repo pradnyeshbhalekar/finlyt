@@ -88,6 +88,7 @@ export default function Review() {
         person_name: s.person_name,
         amount_paise: s.amount_paise,
         bank_txn_id: s.bank_txn_id,
+        settled_at: s.settled_at,
       })),
       transfers: proposal.transfers.map((t) => t.bank_txn_id),
       ignored: proposal.ignored.map((t) => t.bank_txn_id),
@@ -98,11 +99,14 @@ export default function Review() {
         description: d.description,
         category_id: d.category_id,
         note_raw: input.slice(0, 4000) || null,
+        occurred_at: d.occurred_at,
       })),
       repayments: (proposal.repayments ?? []).map((r) => ({
         person_name: r.person_name,
         amount_paise: r.amount_paise,
         bank_txn_id: r.bank_txn_id,
+        account_id: r.account_id ?? undefined,
+        paid_at: r.paid_at,
       })),
     };
     for (const e of expenses.filter((x) => x.include)) {
@@ -157,6 +161,7 @@ export default function Review() {
         questions: [],
         undoable: isUndoable(body),
         habits: result.habits,
+        trip: result.trip,
       });
     } catch (e) {
       setError((e as Error).message);

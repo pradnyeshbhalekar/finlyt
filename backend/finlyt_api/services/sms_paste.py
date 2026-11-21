@@ -85,18 +85,24 @@ def _description(sms: bank_sms.BankSms) -> str:
     return f"UPI to {name}" if sms.channel == "upi" else f"Paid {name}"
 
 
-def _person(ctx, sms: bank_sms.BankSms) -> Person | None:
-    """Someone I know, by a UPI ID or bank-shown name they've paid from, or by first name."""
+def _person(ctx, sms: bank_sms.BankSms) -> tuple[Person | None, str | None]:
+    """Someone I know, by a UPI ID or bank-shown name they've paid from, or their full name.
+    Failing that, by first name, with a line saying so: "Rahul Sharma" in an SMS may not be my
+    Rahul, so it's shown for a check instead of taken as him."""
     if not sms.counterparty:
-        return None
+        return None, None
     raw = sms.counterparty.strip().lower()
-    name = display_name(sms.counterparty).lower()
+    shown = display_name(sms.counterparty)
+    name = shown.lower()
     first = name.split()[0] if name.split() else ""
     for p in ctx.people:
         aliases = {a.lower() for a in p.aliases or []}
-        if raw in aliases or name in aliases or p.name.lower() in {name, first}:
-            return p
-    return None
+        if raw in aliases or name in aliases or p.name.lower() == name:
+            return p, None
+    for p in ctx.people:
+        if p.name.lower() == first:
+            return p, f"The SMS says “{shown}”. That's taken as {p.name} by first name only: check it's the same person"
+    return None, None
 
 
 def _when(at: datetime) -> str:
@@ -129,10 +135,13 @@ def propose(s: Session, user_id: int, ctx, text: str, *, now: datetime) -> Paste
     at = bank_sms.when(sms, now)
 
     if sms.direction == "credit":
-        person = _person(ctx, sms)
+        person, unsure_who = _person(ctx, sms)
         owed = sum(outstanding(d) for d in open_dues(s, user_id, person.id)) if person else 0
         if person is not None and owed > 0:
-            return Pasted(_proposal(settlements=[GSettlement(person=person.name, amount=amount, txn=None)]))
+            return Pasted(
+                _proposal(settlements=[GSettlement(person=person.name, amount=amount, txn=None, time=_when(at))]),
+                [unsure_who] if unsure_who else [],
+            )
         who = display_name(sms.counterparty) if sms.counterparty else None
         named = who is not None and not who.startswith("UPI")
         first = who.split()[0] if named and who else None
@@ -148,11 +157,28 @@ def propose(s: Session, user_id: int, ctx, text: str, *, now: datetime) -> Paste
         )
 
     # Paying back someone I owe exactly this much.
-    person = _person(ctx, sms)
+    person, unsure_who = _person(ctx, sms)
     if person is not None:
         mine = [d for d in ctx.debts if d.person_id == person.id]
         if mine and sms.amount_paise in {sum(d.amount_paise for d in mine), *(d.amount_paise for d in mine)}:
-            return Pasted(_proposal(repaid=[GRepay(person=person.name, amount=amount, txn=None)]))
+            paid_from, unsure = _account(ctx, sms)
+            return Pasted(
+                _proposal(
+                    repaid=[
+                        GRepay(
+                            person=person.name,
+                            amount=amount,
+                            txn=None,
+                            account=paid_from.name,
+                            time=_when(at),
+                        )
+                    ]
+                ),
+                [
+                    *([unsure_who] if unsure_who else []),
+                    *([f"The SMS doesn't say which of your accounts this left, so it's set to {paid_from.name}"] if unsure else []),
+                ],
+            )
 
     account, guessed = _account(ctx, sms)
     description = _description(sms)

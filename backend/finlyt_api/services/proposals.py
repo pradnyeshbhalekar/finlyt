@@ -46,8 +46,9 @@ whole amount.
 - Someone paying for me means I owe them ("aaditya ne movie ka 200 diya", "aaditya paid for my \
 ticket, I owe him 200"): put it in i_owe, not expenses.
 - Me paying someone back what I owed ("aaditya ko 200 wapas diye", "paid aaditya back 200") goes \
-in repaid, with txn set to the debit transaction label it went out as, or null for cash. It is \
-not a new expense.
+in repaid, with txn set to the debit transaction label it went out as; with no transaction, \
+account is the account I paid from (Cash only if I said cash, otherwise my primary account). It \
+is not a new expense.
 - Brand or place names (Zomato, Swiggy, DMart, Rapido, Uber, Blinkit, Zepto) are where I spent, \
 and help pick the category.
 - I may paste a bank SMS ("Sent Rs.450 from HDFC Bank A/C *1234 to zomato@paytm on 12-11-26"). \
@@ -85,9 +86,13 @@ linked to one, otherwise work it out from what I said ("lunch", "subah", "this m
 txn is the credit transaction label it arrived as, or null if it was cash.
 - transfers: transactions that only move money between my own accounts, or ATM withdrawals.
 - ignored: transactions I tell you to skip.
-- questions: at most two, only for what you really can't work out, like a missing amount. \
-Don't ask how I paid or which category; I can fix those myself. Leave transactions I don't \
-mention alone; they stay pending.
+- settlements, i_owe and repaid have a time too: fill it when I say when ("kal", "last night"), \
+else null.
+- Never guess anything that changes an amount, a day or who owes whom. If what I said can be \
+read two ways (whose share, which day, whether someone owes me or I owe them, one item or two), \
+don't pick one: ask, in questions, one short question each, at most three. Fill in only what is \
+clear. Don't ask how I paid or which category when I didn't say: those are shown to me and I can \
+change them. Leave transactions I don't mention alone; they stay pending.
 - transcript: the voice note word for word, in the language I spoke. Empty if there's no audio.
 """
 
@@ -423,6 +428,7 @@ class _Resolver:
             "amount_paise": amount,
             "bank_txn_id": txn.id if txn else None,
             "txn_label": g.txn.strip().upper() if txn and g.txn else None,
+            "settled_at": self.when(g.time, txn, issues),
             "owed_paise": owed,
             "issues": issues,
         }
@@ -437,12 +443,14 @@ class _Resolver:
 
     def owe(self, g: GOwe) -> dict[str, Any]:
         category, problem = self.category(g.category)
+        issues = [problem] if problem else []
         return {
             "person_name": self.person_name(g.person),
             "amount_paise": to_paise(g.amount),
             "description": g.description.strip()[:200] or "Owed",
             "category_id": category.id if category else None,
-            "issues": [problem] if problem else [],
+            "occurred_at": self.when(g.time, None, issues),
+            "issues": issues,
         }
 
     def repaid(self, g: GRepay) -> dict[str, Any]:
@@ -460,11 +468,21 @@ class _Resolver:
             d.amount_paise == amount for d in self.ctx.debts if d.person.name.lower() == name.lower()
         ):
             issues.append(f"You owe {name} {rupees(owed)}, not {rupees(amount)}")
+        account = None
+        if txn is None:
+            account = self.account(g.account) if g.account else None
+            if account is None:
+                account = self.ctx.primary
+                if g.account:
+                    issues.append(f'"{g.account}" isn\'t one of your accounts, so it\'s set to {account.name}')
         return {
             "person_name": name,
             "amount_paise": amount,
             "bank_txn_id": txn.id if txn else None,
             "txn_label": g.txn.strip().upper() if txn and g.txn else None,
+            "account_id": account.id if account else None,
+            "account_name": account.name if account else None,
+            "paid_at": self.when(g.time, txn, issues),
             "owed_paise": owed,
             "issues": issues,
         }

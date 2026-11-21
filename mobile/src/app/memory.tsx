@@ -7,7 +7,7 @@ import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, TextInput, View } from "react-native";
 
 import { Meter } from "@/components/charts";
-import { Button, Icon, IconButton, SectionLabel, Txt } from "@/components/ui";
+import { Button, Field, Icon, IconButton, SectionLabel, Sheet, Txt } from "@/components/ui";
 import { formatPaise } from "@/lib/money";
 import { useChangeCommitment, useDeleteCommitment, useDeleteNote, useMemory, useSetIncome } from "@/lib/queries";
 import { fonts, useTheme } from "@/lib/theme";
@@ -31,7 +31,21 @@ export default function Memory() {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // The words a commitment's payments are counted by: asked for, never made up from its name.
+  const [wordsFor, setWordsFor] = useState<Commitment | null>(null);
+  const [words, setWords] = useState("");
   const m = memory.data;
+
+  function askWords(c: Commitment) {
+    setWords(c.match_words.join(", "));
+    setWordsFor(c);
+  }
+
+  function saveWords() {
+    if (!wordsFor) return;
+    const list = words.split(",").map((w) => w.trim()).filter(Boolean).slice(0, 8);
+    change.mutate({ id: wordsFor.id, match_words: list }, { onSuccess: () => setWordsFor(null) });
+  }
 
   async function saveIncome() {
     const rupees = parseInt(draft.replace(/\D/g, ""), 10);
@@ -162,6 +176,13 @@ export default function Memory() {
                   </Txt>
                 </View>
               ) : null}
+              <Pressable onPress={() => askWords(c)} hitSlop={6} className="mt-3 self-start">
+                <Txt tone={c.match_words.length ? "muted" : "warn"} className="text-sm leading-5">
+                  {c.match_words.length
+                    ? `Payments counted when you log: ${c.match_words.join(", ")}`
+                    : "What do you write when you log paying this? Until you say, its payments aren't counted."}
+                </Txt>
+              </Pressable>
               <Pressable onPress={() => change.mutate({ id: c.id, active: !c.active })} hitSlop={6} className="mt-3 self-start">
                 <Txt weight="medium" tone="accent" className="text-sm">
                   {c.active ? "Pause it" : "Start it again"}
@@ -194,6 +215,22 @@ export default function Memory() {
       )}
 
       <Button label="Tell Finlyt something" icon={MessageSquareText} variant="secondary" onPress={() => router.push("/ask")} className="mt-10" />
+      <Sheet visible={wordsFor !== null} onClose={() => setWordsFor(null)}>
+        <Txt weight="semibold" className="text-lg">
+          {wordsFor?.title}
+        </Txt>
+        <Txt tone="muted" className="mb-4 mt-1 text-sm leading-5">
+          Which words do you use when you log paying this? An entry with one of them counts as a payment. Separate them
+          with commas.
+        </Txt>
+        <Field value={words} onChangeText={setWords} placeholder="sister, didi" autoCapitalize="none" autoFocus />
+        {change.error ? (
+          <Txt tone="danger" className="mb-2 text-sm">
+            {change.error.message}
+          </Txt>
+        ) : null}
+        <Button label="Save" onPress={saveWords} loading={change.isPending} />
+      </Sheet>
     </ScrollView>
   );
 }

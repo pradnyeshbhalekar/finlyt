@@ -542,13 +542,13 @@ def question(s: Session, user_id: int, today: date) -> dict[str, Any] | None:
         )
         options = [
             {
-                "label": "It's how I get my meals",
+                "label": f"It's how I get my meals ({rupees(budget)} a week)",
                 "status": "limit",
                 "paise_per_week": budget,
                 "note": "Orders food delivery for most meals",
             },
-            {"label": "Mostly treats", "status": "limit", "times_per_week": treats},
-            {"label": "Both", "status": "limit", "paise_per_week": budget},
+            {"label": f"Mostly treats (at most {treats} a week)", "status": "limit", "times_per_week": treats},
+            {"label": f"Both ({rupees(budget)} a week)", "status": "limit", "paise_per_week": budget},
             {"label": "Not now", "status": "later"},
         ]
     else:

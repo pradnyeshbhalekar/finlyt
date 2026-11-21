@@ -37,6 +37,11 @@ import type {
   ProposedPlan,
   FeedbackIn,
   Stats,
+  ProposedTrip,
+  Trip,
+  TripItemDraft,
+  TripNote,
+  TripSummary,
 } from "./types";
 
 export function useMeta() {
@@ -87,6 +92,7 @@ export function useRefreshMoney() {
       queryClient.invalidateQueries({ queryKey: ["duplicates"] }),
       queryClient.invalidateQueries({ queryKey: ["habits"] }),
       queryClient.invalidateQueries({ queryKey: ["saving"] }),
+      queryClient.invalidateQueries({ queryKey: ["trips"] }),
     ]);
 }
 
@@ -150,7 +156,7 @@ export function useDeleteAccount() {
 export function useCreateExpense() {
   const refresh = useRefreshMoney();
   return useMutation({
-    mutationFn: (body: NewExpense) => api<Expense & { habits?: HabitAlert[] }>("/api/expenses", { method: "POST", body }),
+    mutationFn: (body: NewExpense) => api<Expense & { habits?: HabitAlert[]; trip?: TripNote[] }>("/api/expenses", { method: "POST", body }),
     onSuccess: refresh,
   });
 }
@@ -434,7 +440,7 @@ export function useSetIncome() {
 }
 
 export function useChangeCommitment() {
-  return useMemoryChange(({ id, ...patch }: { id: number; monthly_paise?: number; active?: boolean }) =>
+  return useMemoryChange(({ id, ...patch }: { id: number; monthly_paise?: number; active?: boolean; match_words?: string[] }) =>
     api<MoneyMemory>(`/api/memory/commitments/${id}`, { method: "PATCH", body: patch }),
   );
 }
@@ -552,4 +558,87 @@ export function useSetSavingTarget() {
       void queryClient.invalidateQueries({ queryKey: ["memory"] });
     },
   });
+}
+
+// ── Trip budgets ─────────────────────────────────────────────────────────────
+
+export function useTrips() {
+  return useQuery({
+    queryKey: ["trips"],
+    queryFn: () => api<{ trips: TripSummary[] }>("/api/trips"),
+    retry: false, // older servers don't have it
+  });
+}
+
+export function useTrip(id: number) {
+  return useQuery({ queryKey: ["trips", id], queryFn: () => api<Trip>(`/api/trips/${id}`), enabled: Number.isFinite(id) });
+}
+
+/** A change to a trip: everything that shows trip or plan numbers is fetched again. */
+function useTripChange<T, R>(request: (arg: T) => Promise<R>) {
+  const queryClient = useQueryClient();
+  const refresh = useRefreshMoney();
+  return useMutation({
+    mutationFn: request,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["trips"] });
+      void refresh();
+    },
+  });
+}
+
+export function useSaveTrip() {
+  return useTripChange((trip: ProposedTrip) =>
+    api<Trip>("/api/trips", {
+      method: "POST",
+      body: {
+        name: trip.name,
+        place: trip.place,
+        starts_on: trip.starts_on,
+        ends_on: trip.ends_on,
+        people: trip.people,
+        items: trip.items,
+      },
+    }),
+  );
+}
+
+export function useDeleteTrip() {
+  return useTripChange((id: number) => api<void>(`/api/trips/${id}`, { method: "DELETE" }));
+}
+
+export type TripItemChange = Partial<Pick<TripItemDraft, "label" | "status" | "limit_paise" | "paid_paise" | "paid_logged" | "estimate">>;
+
+export function useUpdateTripItem(tripId: number) {
+  return useTripChange(({ itemId, change }: { itemId: number; change: TripItemChange }) =>
+    api<Trip>(`/api/trips/${tripId}/items/${itemId}`, { method: "PATCH", body: change }),
+  );
+}
+
+export function useAddTripItem(tripId: number) {
+  return useTripChange((item: TripItemDraft) => api<Trip>(`/api/trips/${tripId}/items`, { method: "POST", body: item }));
+}
+
+export function useDeleteTripItem(tripId: number) {
+  return useTripChange((itemId: number) => api<Trip>(`/api/trips/${tripId}/items/${itemId}`, { method: "DELETE" }));
+}
+
+/** Save what was paid ahead for a part (a stay's advance) as an entry. */
+export function useLogTripPaid(tripId: number) {
+  return useTripChange(({ itemId, accountId, occurredAt }: { itemId: number; accountId: number; occurredAt: string }) =>
+    api<Trip>(`/api/trips/${tripId}/items/${itemId}/log-paid`, {
+      method: "POST",
+      body: { account_id: accountId, occurred_at: occurredAt },
+    }),
+  );
+}
+
+/** Put an entry in a trip (and a part of it), or take it out (both null). */
+export function useSetExpenseTrip() {
+  return useTripChange(({ expenseId, tripId, itemId }: { expenseId: number; tripId: number | null; itemId: number | null }) =>
+    api<{ expense_id: number; trip_id: number | null; trip_item_id: number | null; text: string | null }>(
+      `/api/expenses/${expenseId}/trip`,
+      { method: "PUT", body: { trip_id: tripId, trip_item_id: itemId } },
+    ),
+  );
 }

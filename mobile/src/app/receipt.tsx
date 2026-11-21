@@ -130,6 +130,7 @@ export default function Receipt() {
         questions: [],
         undoable: isUndoable(body),
         habits: result.habits,
+        trip: result.trip,
       });
       receiptDraft.reset();
     } catch (e) {

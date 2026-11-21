@@ -1,7 +1,7 @@
 // Plan: this month's budget, today's limit and what's left, what's been saved for surprises,
 // the bigger spends set aside, and the Sunday check-in. Talk to Finlyt to make or change it.
 import { router } from "expo-router";
-import { BookmarkCheck, CalendarClock, ChartColumn, Check, ChevronRight, MessagesSquare, PiggyBank, Plus, Repeat, Target } from "lucide-react-native";
+import { BookmarkCheck, CalendarClock, ChartColumn, Check, ChevronRight, Luggage, MessagesSquare, PiggyBank, Plus, Repeat, Target } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -17,7 +17,8 @@ import { formatPaise } from "@/lib/money";
 import { DEFAULT_CHECK_IN, getCheckIn, saveCheckIn, WEEKDAYS, type CheckIn, type ReminderTime } from "@/lib/notifications";
 import { goalNote } from "@/lib/goals";
 import { countNote, ruleNote, weekNote } from "@/lib/habits";
-import { useGoals, useHabits, useMeta, usePlan, useSavingPlan } from "@/lib/queries";
+import { useGoals, useHabits, useMeta, usePlan, useSavingPlan, useTrips } from "@/lib/queries";
+import { tripNote } from "@/lib/trips";
 import type { PlannedItem } from "@/lib/types";
 import { useTheme } from "@/lib/theme";
 
@@ -91,6 +92,7 @@ export default function PlanOverview() {
   const goalItems = (goals.data?.items ?? []).filter((g) => !g.archived);
   const saving = useSavingPlan();
   const habits = useHabits();
+  const trips = useTrips();
 
   useEffect(() => {
     void getCheckIn().then(setCheckIn);
@@ -162,6 +164,32 @@ export default function PlanOverview() {
       </View>
       <Icon icon={ChevronRight} size={16} tone="faint" />
     </Pressable>
+  ) : null;
+  // Trips: the ones coming up or on now, and the last one done. Hidden against an older server.
+  const tripItems = (trips.data?.trips ?? []).filter((t, i, all) => t.state !== "done" || all.findIndex((x) => x.state === "done") === i).slice(0, 4);
+  const tripGroup = trips.data ? (
+    <>
+      <GroupLabel>Trips</GroupLabel>
+      <Group>
+        {tripItems.map((t, i) => (
+          <GroupItem
+            key={t.id}
+            first={i === 0}
+            icon={Luggage}
+            title={t.name}
+            subtitle={t.question_count > 0 ? `${tripNote(t)} · ${t.question_count} to confirm` : tripNote(t)}
+            onPress={() => router.push({ pathname: "/trip/[id]", params: { id: String(t.id) } })}
+          />
+        ))}
+        <GroupItem
+          first={tripItems.length === 0}
+          icon={Plus}
+          title={tripItems.length ? "Plan another trip" : "Plan a trip's budget"}
+          subtitle={tripItems.length ? undefined : "A limit for travel, the stay and each meal. Finlyt asks, it doesn't guess"}
+          onPress={() => router.push("/trip/chat")}
+        />
+      </Group>
+    </>
   ) : null;
   const habitItems = habits.data?.items.filter((h) => h.rule?.status !== "keep").slice(0, 3) ?? [];
   const habitGroup = habits.data ? (
@@ -252,6 +280,7 @@ export default function PlanOverview() {
               {savingCard}
             </Animated.View>
           ) : null}
+          <Animated.View entering={appear(3)}>{tripGroup}</Animated.View>
           <Animated.View entering={appear(3)}>{habitGroup}</Animated.View>
           <Animated.View entering={appear(4)} className="mt-8">
             {links}
@@ -368,6 +397,8 @@ export default function PlanOverview() {
             {savingCard}
           </Animated.View>
         ) : null}
+
+        <Animated.View entering={appear(3)}>{tripGroup}</Animated.View>
 
         <Animated.View entering={appear(3)}>
           <GroupLabel>Savings goals</GroupLabel>

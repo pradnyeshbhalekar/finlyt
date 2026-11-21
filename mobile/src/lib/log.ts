@@ -19,6 +19,7 @@ export function proposalToCommit(p: Proposal, noteRaw: string | null): LogCommit
       person_name: s.person_name,
       amount_paise: s.amount_paise,
       bank_txn_id: s.bank_txn_id,
+      settled_at: s.settled_at,
     })),
     transfers: p.transfers.map((t) => t.bank_txn_id),
     ignored: p.ignored.map((t) => t.bank_txn_id),
@@ -28,11 +29,14 @@ export function proposalToCommit(p: Proposal, noteRaw: string | null): LogCommit
       description: d.description,
       category_id: d.category_id,
       note_raw: noteRaw,
+      occurred_at: d.occurred_at,
     })),
     repayments: (p.repayments ?? []).map((r) => ({
       person_name: r.person_name,
       amount_paise: r.amount_paise,
       bank_txn_id: r.bank_txn_id,
+      account_id: r.account_id ?? undefined,
+      paid_at: r.paid_at,
     })),
   };
 }
@@ -48,11 +52,16 @@ export function entryCount(p: Proposal): number {
   );
 }
 
-/** Anything Gemini flagged as not adding up. Such proposals always get a check. */
+/**
+ * Anything flagged as not adding up, or that Finlyt asked about. Such proposals always get a
+ * check, even with "Check before saving" off: nothing it wasn't sure of is saved unseen.
+ */
 export function hasIssues(p: Proposal): boolean {
   return (
+    p.questions.length > 0 ||
     p.expenses.some((e) => e.issues.length > 0) ||
     p.settlements.some((s) => s.issues.length > 0) ||
+    (p.debts ?? []).some((d) => d.issues.length > 0) ||
     (p.repayments ?? []).some((r) => r.issues.length > 0)
   );
 }

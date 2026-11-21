@@ -319,6 +319,8 @@ class CommitmentPatch(_In):
     total_paise: int | None = Field(default=None, ge=0)
     paid_before_paise: int | None = Field(default=None, ge=0)
     rules: list[IncomeRuleIn] | None = Field(default=None, max_length=6)
+    # The words I use when I log paying it; payments are counted by these.
+    match_words: list[str] | None = Field(default=None, max_length=8)
     active: bool | None = None
 
 
@@ -391,3 +393,73 @@ class SavingTargetIn(_In):
     """My own monthly saving target, or null to follow Finlyt's suggestion."""
 
     target_paise: int | None = Field(gt=0)
+
+
+TripKind = Literal[
+    "travel", "travel_snacks", "stay", "breakfast", "brunch", "lunch", "snacks", "dinner", "activity", "other"
+]
+
+
+class TripChatIn(_In):
+    """The trip budget conversation so far (empty to start it)."""
+
+    messages: list[ChatMessageIn] = Field(default_factory=list, max_length=60)
+
+
+class TripItemIn(_In):
+    kind: TripKind
+    day: date | None = None
+    label: str = Field(min_length=1, max_length=80)
+    status: Literal["to_spend", "sorted"] = "to_spend"
+    limit_paise: int = Field(default=0, ge=0)
+    paid_paise: int = Field(default=0, ge=0)
+    paid_logged: bool | None = None
+    estimate: bool = False
+
+
+class TripIn(_In):
+    """A trip budget the user confirmed."""
+
+    name: str = Field(min_length=1, max_length=80)
+    place: str | None = Field(default=None, max_length=80)
+    starts_on: date
+    ends_on: date
+    people: int = Field(default=1, ge=1, le=50)
+    notes: str | None = Field(default=None, max_length=500)
+    items: list[TripItemIn] = Field(min_length=1, max_length=60)
+
+    @model_validator(mode="after")
+    def _dates(self) -> TripIn:
+        if self.ends_on < self.starts_on:
+            raise ValueError("The trip ends before it starts")
+        if (self.ends_on - self.starts_on).days > 60:
+            raise ValueError("A trip can be at most 60 days")
+        for item in self.items:
+            if item.day is not None and not (self.starts_on <= item.day <= self.ends_on):
+                raise ValueError(f"{item.label} is dated outside the trip")
+        return self
+
+
+class TripItemPatch(_In):
+    """Only the fields you send change. Changing the limit yourself makes it no longer an estimate."""
+
+    label: str | None = Field(default=None, min_length=1, max_length=80)
+    status: Literal["to_spend", "sorted"] | None = None
+    limit_paise: int | None = Field(default=None, ge=0)
+    paid_paise: int | None = Field(default=None, ge=0)
+    paid_logged: bool | None = None
+    estimate: bool | None = None
+
+
+class TripLogPaidIn(_In):
+    """Log what was paid ahead for a part of a trip (a stay's advance) as an entry."""
+
+    account_id: int
+    occurred_at: datetime
+
+
+class ExpenseTripIn(_In):
+    """Which trip, and which part of it, an entry belongs to. Both null: not part of any trip."""
+
+    trip_id: int | None = None
+    trip_item_id: int | None = None

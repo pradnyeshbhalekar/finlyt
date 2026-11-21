@@ -65,7 +65,7 @@ def _commitments_logged(s: Session, user_id: int, first: date, months: int) -> i
             Expense.user_id == user_id,
             Expense.occurred_at >= lo,
             Expense.occurred_at < hi,
-            or_(*[Expense.description.ilike(f"%{w}%") for w in words]),
+            or_(*memory.mentions(Expense.description, words)),
         )
     )
     return int(total or 0) // months
