@@ -288,7 +288,7 @@ Rules:
 - notes: anything else useful (e.g. who paid me back), otherwise "".
 ```
 
-## Trip budget (phase 8; built 2026-11-21, not deployed)
+## Trip budget (phase 8; built 2026-11-21, live 2026-11-22)
 
 A budget to stay inside for a trip, not an itinerary. Example: Alibaug with friends, 28–29 Nov.
 
@@ -414,7 +414,7 @@ finlyt/
 - [—] **5. SMS auto-fetch**: **removed 2026-11-10** at the user's request (see "SMS pipeline"). Existing bank txns and the "To log" list remain
 - [ ] **6. Owed to me**: payback matching, charts, release APK
 - [x] **7. Saving plan and small habits** (2026-11-17): migration on Neon, backend on Vercel, app over the air (OTA `01a1eabb`)
-- [ ] **8. Trip budget**, and "ask, don't assume" across the app: built and checked 2026-11-21 (see "Trip budget"); migration, deploy and OTA still to do
+- [x] **8. Trip budget**, and "ask, don't assume" across the app (2026-11-21): migration on Neon, backend on Vercel, app over the air (OTA `01a201b1`, 2026-11-22)
 
 ## Waiting on
 
