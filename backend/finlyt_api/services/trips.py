@@ -577,9 +577,12 @@ def after_save_safely(s: Session, user_id: int, expense_ids: list[int], today: d
 # ── The month's plan: what trips hold back, and their days ──────────────────
 
 
-def month_hold(s: Session, user_id: int, first: date, last: date, today: date) -> tuple[int, set[date]]:
+def month_hold(
+    s: Session, user_id: int, first: date, last: date, today: date
+) -> tuple[int, set[date], list[dict[str, Any]]]:
     """What trips still need from this month's budget (limits not yet paid or spent, for parts
-    dated in the month, of trips that aren't over), and the trip days in the month."""
+    dated in the month, of trips that aren't over), the trip days in the month, and each trip's
+    share of that hold (to show where the money goes)."""
     trips = list(
         s.scalars(
             select(Trip)
@@ -590,6 +593,7 @@ def month_hold(s: Session, user_id: int, first: date, last: date, today: date) -
     entries = _entries(s, [t.id for t in trips])
     hold = 0
     days: set[date] = set()
+    holds: list[dict[str, Any]] = []
     for trip in trips:
         day = max(trip.starts_on, first)
         while day <= min(trip.ends_on, last):
@@ -598,11 +602,23 @@ def month_hold(s: Session, user_id: int, first: date, last: date, today: date) -
         if trip.ends_on < today:
             continue
         by_item, _ = _spent_by_item(entries.get(trip.id, []))
+        this_trip = 0
         for item in trip.items:
             if item.status != "to_spend" or not (first <= (item.day or trip.starts_on) <= last):
                 continue
-            hold += max(item.limit_paise - item.paid_paise - by_item.get(item.id, 0), 0)
-    return hold, days
+            this_trip += max(item.limit_paise - item.paid_paise - by_item.get(item.id, 0), 0)
+        hold += this_trip
+        if this_trip > 0:
+            holds.append(
+                {
+                    "id": trip.id,
+                    "name": trip.name,
+                    "starts_on": trip.starts_on.isoformat(),
+                    "ends_on": trip.ends_on.isoformat(),
+                    "left_paise": this_trip,
+                }
+            )
+    return hold, days, holds
 
 
 # ── The chat: context for the AI, and checking what it proposes ─────────────

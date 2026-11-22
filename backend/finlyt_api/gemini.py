@@ -281,6 +281,14 @@ class GTripItem(BaseModel):
     fuel: GFuel | None = Field(default=None, description="For driving or riding only, once I gave the numbers; else null")
 
 
+def tidy_reply(text: str) -> str:
+    """A chat reply as one paragraph: the models sometimes break the line before an amount
+    ("about \n\n₹700"), which shows as a gap in the bubble."""
+    import re
+
+    return re.sub(r"\s*\n\s*(?=₹)", " ", text or "").strip()
+
+
 class GTripTurn(BaseModel):
     model_config = ConfigDict(json_schema_extra=_all_required)
 

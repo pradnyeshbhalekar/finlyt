@@ -175,6 +175,8 @@ export type PlannedItem = {
   spent_paise?: number;
   due_on: string | null;
   category_id: number | null;
+  /** In a proposed plan: its day has gone (and money may still be held for it). */
+  passed?: boolean;
 };
 
 export type PlanStatus = {
@@ -225,6 +227,16 @@ export type ProposedPlan = {
   planned_items: PlannedItem[];
   notes: string | null;
   issues: string[];
+  // Where the budget goes, so the card can show it and redo the sums (older servers leave these out).
+  spent_month_paise?: number;
+  /** This month's spending by category id, trips left out. */
+  spent_by_category?: Record<string, number>;
+  trips?: { id: number; name: string; starts_on: string; ends_on: string; left_paise: number }[];
+  trips_left_paise?: number;
+  /** How my logged days usually go (last 4 weeks): a typical day, and 8 in 10 days under this. */
+  typical_day_paise?: number | null;
+  busy_day_paise?: number | null;
+  check_in_weekday?: number;
 };
 
 export type ChatMessage = { role: "user" | "finlyt"; text: string };

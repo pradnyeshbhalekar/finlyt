@@ -4,16 +4,15 @@
 // numbers you can change before confirming. The conversation lives in lib/plan-chat, so leaving
 // the screen keeps it (and a slow reply can notify you); the header's button starts it over.
 import { router, useNavigation } from "expo-router";
-import { ArrowUp, Check, Mic, RotateCcw, Square } from "lucide-react-native";
+import { ArrowUp, Mic, RotateCcw, Square } from "lucide-react-native";
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Pressable, ScrollView, TextInput, View } from "react-native";
 
-import { CategoryBadge } from "@/components/category-icon";
 import { FinlytSays, YouSay } from "@/components/chat-bubbles";
 import { Choices } from "@/components/choices";
 import { MemoryUpdates } from "@/components/memory-updates";
+import { PlanCard } from "@/components/plan-card";
 import { KeyboardAware } from "@/components/keyboard";
-import { AmountStepper, CountStepper } from "@/components/steppers";
 import { Button, IconButton, Txt } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { formatPaise } from "@/lib/money";
@@ -25,7 +24,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { SLOW_NOTE, useSlow } from "@/lib/reply-alert";
 import { useDictation } from "@/lib/speech";
 import { BRAND, fonts, useTheme, WHITE } from "@/lib/theme";
-import type { Category, HabitDecision, ProposedPlan } from "@/lib/types";
+import type { HabitDecision, ProposedPlan } from "@/lib/types";
 
 /** What Finlyt says once you've answered the habit question. */
 function habitReply(d: HabitDecision): string {
@@ -35,106 +34,6 @@ function habitReply(d: HabitDecision): string {
   if (d.paise_per_week) return `Got it: ${formatPaise(d.paise_per_week)} a week. I'll say after logging if a week goes over.`;
   if (d.times_per_week === 0) return "Got it. If you log it again, I'll say so after saving.";
   return `Got it: at most ${d.times_per_week} a week. I'll say after logging if you go past it.`;
-}
-
-function shortDate(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-}
-
-/** Finlyt's plan, with the limits yours to change before you use it. */
-function PlanCard({
-  plan,
-  categories,
-  saving,
-  onUse,
-}: {
-  plan: ProposedPlan;
-  categories: Map<number, Category>;
-  saving: boolean;
-  onUse: (plan: ProposedPlan) => void;
-}) {
-  const month = new Date().toLocaleDateString("en-IN", { month: "long" });
-  // The parent remounts the card (new key) when Finlyt proposes a new plan, so these seed once.
-  const [daily, setDaily] = useState(plan.daily_limit_paise);
-  const [bigDays, setBigDays] = useState(plan.big_days_per_week);
-  const [big, setBig] = useState(plan.big_day_limit_paise ?? Math.max(plan.daily_limit_paise * 2, plan.daily_limit_paise + 10000));
-
-  function changeDaily(paise: number) {
-    setDaily(paise);
-    if (big <= paise) setBig(paise + 5000);
-  }
-
-  const extra = bigDays > 0 ? (big - daily) * bigDays : 0;
-  const weekly = daily * 7 + extra;
-  const projected = daily * plan.days_left + Math.floor((extra * plan.days_left) / 7);
-  const spare = plan.available_paise - projected;
-
-  return (
-    <View className="mb-3 ml-9 rounded-3xl border border-line p-4">
-      <Txt tone="muted" className="text-sm">
-        {month} budget {formatPaise(plan.monthly_budget_paise)}
-      </Txt>
-      <View className="mt-2">
-        <AmountStepper label="Usual day" hint="most of your days" paise={daily} min={1000} step={1000} onChange={changeDaily} />
-        <CountStepper label="Bigger days" hint="a week, for the days that cost more" value={bigDays} max={6} onChange={setBigDays} />
-        {bigDays > 0 ? (
-          <AmountStepper label="Bigger day" hint="up to" paise={big} min={daily + 1000} step={5000} onChange={setBig} />
-        ) : null}
-      </View>
-      <Txt weight="medium" tone={spare < 0 ? "warn" : "fg"} className="mt-3 text-sm leading-5">
-        About {formatPaise(weekly)} a week.{" "}
-        {spare >= 0
-          ? `Fits the rest of ${month} with ${formatPaise(spare)} to spare.`
-          : `That's ${formatPaise(-spare)} more than ${month}'s budget leaves.`}
-      </Txt>
-      <Txt tone="muted" className="mt-1 text-sm leading-5">
-        {bigDays > 0
-          ? `A day you go past ${formatPaise(daily)} counts as a bigger day while the week has one left. What you don't spend is kept aside for surprises.`
-          : "For everyday spending until your next check-in. What you don't spend is kept aside for surprises."}
-      </Txt>
-      {plan.planned_items.length > 0 ? (
-        <View className="mt-4 gap-3">
-          {plan.planned_items.map((item, i) => (
-            <View key={i} className="flex-row items-center gap-3">
-              <CategoryBadge name={item.category_id != null ? categories.get(item.category_id)?.name : null} size={32} />
-              <View className="flex-1">
-                <Txt weight="medium">{item.description}</Txt>
-                {item.due_on ? (
-                  <Txt tone="muted" className="text-xs">
-                    {shortDate(item.due_on)}
-                  </Txt>
-                ) : null}
-              </View>
-              <Txt weight="semibold">{formatPaise(item.amount_paise)}</Txt>
-            </View>
-          ))}
-        </View>
-      ) : null}
-      {plan.issues.map((issue, i) => (
-        <Txt key={i} tone="warn" className="mt-2 text-sm">
-          {issue}
-        </Txt>
-      ))}
-      <Button
-        label="Use this plan"
-        icon={Check}
-        onPress={() =>
-          onUse({
-            ...plan,
-            daily_limit_paise: daily,
-            big_day_limit_paise: bigDays > 0 ? big : null,
-            big_days_per_week: bigDays,
-          })
-        }
-        loading={saving}
-        className="mt-4"
-      />
-      <Txt tone="faint" className="mt-2 text-center text-xs">
-        Change the numbers here, or keep chatting to change the plan.
-      </Txt>
-    </View>
-  );
 }
 
 export default function PlanChat() {

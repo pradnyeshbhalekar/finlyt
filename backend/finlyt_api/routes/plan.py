@@ -7,7 +7,7 @@ from flask import Blueprint
 from ..auth import current_user
 from ..db import get_session
 from ..errors import ApiError
-from ..gemini import get_planner
+from ..gemini import get_planner, tidy_reply
 from ..schemas import CheckInIn, PlanChatIn, PlanIn
 from ..services import habits, memory, planning
 from ..timeutil import today_ist
@@ -47,7 +47,7 @@ def plan_chat():
     options = [o.strip()[:60] for o in turn.options if o.strip()][:4]
     s.commit()  # what it remembered
     return {
-        "reply": turn.reply.strip(),
+        "reply": tidy_reply(turn.reply),
         "options": options,
         "plan": plan,
         "memory_updates": [u.json() for u in updates],

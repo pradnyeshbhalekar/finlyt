@@ -166,7 +166,8 @@ def test_chat_proposes_a_checked_plan(client, me, planner, monkeypatch):
     plan = data["plan"]
     assert plan["monthly_budget_paise"] == 40000_00
     assert plan["planned_items"] == [
-        {"description": "Rent", "amount_paise": 15000_00, "due_on": "2026-11-25", "category_id": me["cat"]["Rent"]}
+        {"description": "Rent", "amount_paise": 15000_00, "due_on": "2026-11-25", "category_id": me["cat"]["Rent"],
+         "spent_paise": 0, "passed": False}
     ]
     # Nothing spent yet: (40,000 - 15,000) / 11 days, rounded down to ₹10.
     assert plan["daily_limit_paise"] == (25000_00 // 11) // 1000 * 1000
@@ -205,3 +206,39 @@ def test_a_planned_item_that_only_looks_like_a_commitment_is_pointed_out(client,
         ("Sister, for the laptop", 3000_00),
     ]
     assert any("looks like your commitment" in issue for issue in plan["issues"])
+
+
+def test_a_passed_item_is_asked_about_and_nothing_left_is_not_a_limit(client, app, me, monkeypatch):
+    """A planned item whose day has gone keeps money held only until I say; when nothing is left
+    for everyday spending, there's no made-up ₹10 limit."""
+    on(monkeypatch, date(2026, 11, 22))
+    seen = {}
+
+    def planner(*, system, messages):
+        seen["system"] = system
+        return (
+            GPlanTurn(
+                reply="Here's the plan.", ready=True, monthly_budget=10000, daily_limit=None, summary="",
+                planned_items=[GPlannedItem(description="GTA 6", amount=6000, date="2026-11-20", category="Entertainment"),
+                               GPlannedItem(description="Rent", amount=5000, date="2026-11-25", category="Rent")],
+            ),
+            "fake",
+        )  # fmt: skip
+
+    app.extensions["finlyt.planner"] = planner
+    spend(client, me, "2026-11-21", "Food", 500)
+    plan = client.post("/api/plan/chat", json={"messages": [{"role": "user", "text": "budget 10k"}]}).get_json()["plan"]
+    gta = plan["planned_items"][0]
+    assert (gta["passed"], gta["spent_paise"]) == (True, 0)
+    assert any("GTA 6 was for 20 Nov" in i for i in plan["issues"])
+    # 10,000 − 500 spent − 6,000 − 5,000 set aside: nothing left, so no limit is made up.
+    assert plan["available_paise"] < 0
+    assert plan["daily_limit_paise"] == 0
+    assert any("Nothing is left for everyday spending" in i for i in plan["issues"])
+    assert plan["spent_month_paise"] == 500_00
+
+    # Bought it and logged it: what's spent in its category counts against it.
+    spend(client, me, "2026-11-20", "Entertainment", 5500, "GTA 6")
+    plan = client.post("/api/plan/chat", json={"messages": [{"role": "user", "text": "budget 10k"}]}).get_json()["plan"]
+    assert plan["planned_items"][0]["spent_paise"] == 5500_00
+    assert plan["spent_by_category"][str(me["cat"]["Entertainment"])] == 5500_00

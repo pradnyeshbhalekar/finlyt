@@ -6,7 +6,7 @@ from flask import Blueprint
 
 from ..auth import current_user
 from ..db import get_session
-from ..gemini import get_trip_planner
+from ..gemini import get_trip_planner, tidy_reply
 from ..schemas import ExpenseTripIn, TripChatIn, TripIn, TripItemIn, TripItemPatch, TripLogPaidIn
 from ..services import trips
 from ..timeutil import today_ist
@@ -31,7 +31,7 @@ def trip_chat():
     turn, model = get_trip_planner()(system=system, messages=[(m.role, m.text) for m in data.messages])
     trip = trips.resolve(s, user_id, today, turn) if turn.ready else None
     options = [o.strip()[:60] for o in turn.options if o.strip()][:4]
-    return {"reply": turn.reply.strip(), "options": options, "trip": trip, "model": model}
+    return {"reply": tidy_reply(turn.reply), "options": options, "trip": trip, "model": model}
 
 
 @bp.post("/trips")
