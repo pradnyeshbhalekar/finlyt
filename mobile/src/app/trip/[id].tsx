@@ -1,8 +1,9 @@
 // One trip's budget: what's left of it, every part with its limit against what's been paid and
 // spent, and the things Finlyt still has to be told (asked here with answers to tap, never
-// guessed). Tap a part to change it; tap an entry to say which part it belongs to.
+// guessed). Tap a part to change it (what it is, its day, its name, its limit); tap an entry to
+// say which part it belongs to; the pencil changes the trip itself (components/trip-edit.tsx).
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { Plus, Trash2 } from "lucide-react-native";
+import { Pencil, Plus, Trash2 } from "lucide-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 
@@ -10,9 +11,11 @@ import { Meter } from "@/components/charts";
 import { DayChips } from "@/components/day-picker";
 import { Group, GroupItem, GroupLabel } from "@/components/group";
 import { AmountStepper } from "@/components/steppers";
+import { TripSheet } from "@/components/trip-edit";
 import { Button, Chip, Field, IconButton, Sheet, Txt } from "@/components/ui";
 import { askSheet, confirmDelete } from "@/lib/ask-sheet";
 import { isoDate, moveToDay, whenLabel } from "@/lib/dates";
+import { type TripItemEdit, useEditTripItem } from "@/lib/edit-setup";
 import { formatPaise } from "@/lib/money";
 import {
   useAddTripItem,
@@ -28,36 +31,68 @@ import { useTheme } from "@/lib/theme";
 import { groupItems, itemNote, KIND_LABELS, KINDS, tripDates, tripDay, tripDays } from "@/lib/trips";
 import type { Trip, TripEntry, TripItem, TripKind, TripQuestion } from "@/lib/types";
 
-/** Change one part: its limit, what's already paid, or mark it sorted. */
+/** Change one part: what it is, its day, its name, its limit, what's already paid, or mark it sorted. */
 function ItemSheet({ trip, item, onClose }: { trip: Trip; item: TripItem; onClose: () => void }) {
-  const update = useUpdateTripItem(trip.id);
+  const update = useEditTripItem(trip.id);
   const remove = useDeleteTripItem(trip.id);
+  const [kind, setKind] = useState(item.kind);
+  const [day, setDay] = useState(item.day);
+  const [label, setLabel] = useState(item.label);
   const [status, setStatus] = useState(item.status);
   const [limit, setLimit] = useState(item.limit_paise);
   const [paid, setPaid] = useState(item.paid_paise);
   const error = update.error?.message ?? remove.error?.message ?? null;
 
+  function pickKind(next: TripKind) {
+    // A name that was just the old kind's follows the new kind; one you wrote stays.
+    if (label.trim() === KIND_LABELS[kind]) setLabel(KIND_LABELS[next]);
+    setKind(next);
+  }
+
   async function save() {
-    const change =
-      status === "sorted"
-        ? { status }
-        : {
-            status,
-            ...(limit !== item.limit_paise || item.status === "sorted" ? { limit_paise: limit } : {}),
-            ...(paid !== item.paid_paise ? { paid_paise: paid } : {}),
-          };
+    const name = label.trim() || KIND_LABELS[kind];
+    const change: TripItemEdit = {
+      ...(kind !== item.kind ? { kind } : {}),
+      ...(day !== item.day ? { day } : {}),
+      ...(name !== item.label ? { label: name } : {}),
+      status,
+      ...(status === "to_spend" && (limit !== item.limit_paise || item.status === "sorted") ? { limit_paise: limit } : {}),
+      ...(status === "to_spend" && paid !== item.paid_paise ? { paid_paise: paid } : {}),
+    };
     const done = await update.mutateAsync({ itemId: item.id, change }).catch(() => null);
     if (done) onClose();
   }
 
   return (
-    <>
-      <Txt weight="semibold" className="text-lg">
+    <ScrollView keyboardShouldPersistTaps="handled">
+      <Txt weight="semibold" className="mb-3 text-lg">
         {item.label}
       </Txt>
-      <Txt tone="muted" className="mb-3 text-sm">
-        {item.day ? tripDay(item.day) : "The whole trip"}
+      <Txt weight="medium" tone="muted" className="mb-2 text-sm">
+        What is it?
       </Txt>
+      <View className="flex-row flex-wrap">
+        {KINDS.map((k) => (
+          <Chip key={k} label={KIND_LABELS[k]} selected={kind === k} onPress={() => pickKind(k)} />
+        ))}
+      </View>
+      <Txt weight="medium" tone="muted" className="mb-2 mt-2 text-sm">
+        Which day?
+      </Txt>
+      <View className="flex-row flex-wrap">
+        <Chip label="The whole trip" selected={day === null} onPress={() => setDay(null)} />
+        {tripDays(trip.starts_on, trip.ends_on).map((d) => (
+          <Chip key={d} label={tripDay(d)} selected={day === d} onPress={() => setDay(d)} />
+        ))}
+      </View>
+      <Field
+        label="Name"
+        value={label}
+        onChangeText={setLabel}
+        placeholder={KIND_LABELS[kind]}
+        maxLength={80}
+        className="mt-2"
+      />
       <View className="flex-row">
         <Chip label="I pay for this" selected={status === "to_spend"} onPress={() => setStatus("to_spend")} />
         <Chip label="Sorted, nothing to pay" selected={status === "sorted"} onPress={() => setStatus("sorted")} />
@@ -88,7 +123,7 @@ function ItemSheet({ trip, item, onClose }: { trip: Trip; item: TripItem; onClos
           className="mt-1"
         />
       ) : null}
-    </>
+    </ScrollView>
   );
 }
 
@@ -206,7 +241,7 @@ function LogPaidSheet({ trip, item, onClose }: { trip: Trip; item: TripItem; onC
   );
 }
 
-type Open = { kind: "item"; item: TripItem } | { kind: "paid"; item: TripItem } | { kind: "add" } | null;
+type Open = { kind: "item"; item: TripItem } | { kind: "paid"; item: TripItem } | { kind: "add" } | { kind: "trip" } | null;
 
 export default function TripScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -285,16 +320,19 @@ export default function TripScreen() {
         options={{
           title: trip.name,
           headerRight: () => (
-            <IconButton
-              icon={Trash2}
-              label="Delete trip"
-              tone="muted"
-              onPress={() =>
-                confirmDelete(`Delete ${trip.name}?`, "Its entries stay, as ordinary entries.", () =>
-                  remove.mutate(trip.id, { onSuccess: () => router.back() }),
-                )
-              }
-            />
+            <View className="flex-row">
+              <IconButton icon={Pencil} label="Change the trip" tone="muted" onPress={() => show({ kind: "trip" })} />
+              <IconButton
+                icon={Trash2}
+                label="Delete trip"
+                tone="muted"
+                onPress={() =>
+                  confirmDelete(`Delete ${trip.name}?`, "Its entries stay, as ordinary entries.", () =>
+                    remove.mutate(trip.id, { onSuccess: () => router.back() }),
+                  )
+                }
+              />
+            </View>
           ),
         }}
       />
@@ -303,6 +341,11 @@ export default function TripScreen() {
           {tripDates(trip.starts_on, trip.ends_on)}
           {trip.place ? ` · ${trip.place}` : ""} · {trip.people} {trip.people === 1 ? "person" : "people"}
         </Txt>
+        {trip.notes ? (
+          <Txt tone="muted" className="mt-1 text-sm leading-5">
+            {trip.notes}
+          </Txt>
+        ) : null}
         <Txt weight="bold" tone={trip.left_paise < 0 ? "danger" : "fg"} className="mt-1 text-4xl">
           {formatPaise(Math.abs(trip.left_paise))}
           <Txt tone="muted" className="text-base">
@@ -414,6 +457,7 @@ export default function TripScreen() {
         {open?.kind === "item" ? <ItemSheet key={round} trip={trip} item={open.item} onClose={() => setOpen(null)} /> : null}
         {open?.kind === "paid" ? <LogPaidSheet key={round} trip={trip} item={open.item} onClose={() => setOpen(null)} /> : null}
         {open?.kind === "add" ? <AddSheet key={round} trip={trip} onClose={() => setOpen(null)} /> : null}
+        {open?.kind === "trip" ? <TripSheet key={round} trip={trip} onClose={() => setOpen(null)} /> : null}
       </Sheet>
     </View>
   );

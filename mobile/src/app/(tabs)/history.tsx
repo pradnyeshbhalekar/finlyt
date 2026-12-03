@@ -1,6 +1,7 @@
 // History: everything that happened with your money, newest first and grouped by day. Entries,
 // paybacks you received, money you owe (and paying it back), transfers, income, ignored bank
-// payments, and plan changes.
+// payments, and plan changes. Tap a payback or money you owe to change or delete it, and a bank
+// payment set aside to switch what it was or put it back to log.
 import { router } from "expo-router";
 import {
   ArrowDownLeft,
@@ -12,11 +13,13 @@ import {
   UserRound,
   type LucideIcon,
 } from "lucide-react-native";
+import { useState } from "react";
 import { ActivityIndicator, Pressable, SectionList, View } from "react-native";
 
 import { Coin } from "@/components/brand";
 import { CategoryBadge } from "@/components/category-icon";
 import { ExpenseRow } from "@/components/expense-row";
+import { DebtSheet, PaybackSheet, SetAsideSheet } from "@/components/history-sheets";
 import { Button, Icon, Row, Txt } from "@/components/ui";
 import { dayHeading, isoDate, timeLabel } from "@/lib/dates";
 import { formatPaise } from "@/lib/money";
@@ -69,6 +72,9 @@ export default function History() {
   const dupes = useDuplicates();
   const dupeCount = (dupes.data?.groups ?? []).reduce((n, g) => n + g.items.length - 1, 0);
   const remove = useDeleteExpense();
+  // The payback, debt or set-aside bank payment whose sheet is open.
+  const [open, setOpen] = useState<ActivityItem | null>(null);
+  const close = () => setOpen(null);
 
   const accounts = new Map((meta.data?.accounts ?? []).map((a) => [a.id, a]));
   const categories = new Map((meta.data?.categories ?? []).map((c) => [c.id, c]));
@@ -93,15 +99,18 @@ export default function History() {
             onLongPress={() => confirmDelete(item.expense)}
           />
         );
-      case "payback":
+      case "payback": {
+        const how = item.method === "txn" ? "UPI" : item.method === "import" ? "Imported" : "Cash";
         return (
           <Row
             leading={<Badge icon={HandCoins} tone="accent" />}
             title={`${item.person} paid you back`}
-            subtitle={`${time} · ${item.method === "txn" ? "UPI" : "Cash"}${item.for.length ? ` · for ${item.for.join(", ")}` : ""}`}
+            subtitle={`${time} · ${how}${item.for.length ? ` · for ${item.for.join(", ")}` : ""}`}
             trailing={<Amount paise={item.amount_paise} sign="+" tone="accent" />}
+            onPress={() => setOpen(item)}
           />
         );
+      }
       case "debt": {
         const category = item.category_id != null ? categories.get(item.category_id)?.name : null;
         return (
@@ -110,6 +119,7 @@ export default function History() {
             title={`You owe ${item.person}`}
             subtitle={`${time} · ${item.description}${item.status === "settled" ? " · paid back" : ""}`}
             trailing={<Amount paise={item.amount_paise} tone={item.status === "settled" ? "muted" : "fg"} />}
+            onPress={() => setOpen(item)}
           />
         );
       }
@@ -122,6 +132,7 @@ export default function History() {
             title={`${kind.label} · ${item.name}`}
             subtitle={[time, account].filter(Boolean).join(" · ")}
             trailing={<Amount paise={item.amount_paise} sign={item.direction === "credit" ? "+" : ""} tone="muted" />}
+            onPress={() => setOpen(item)}
           />
         );
       }
@@ -137,80 +148,90 @@ export default function History() {
   }
 
   return (
-    <SectionList
-      className="flex-1 bg-bg"
-      sections={groupByDay(items)}
-      keyExtractor={(item, i) => `${item.type}-${item.at}-${i}`}
-      contentContainerClassName="px-2 pb-16"
-      stickySectionHeadersEnabled
-      refreshing={feed.isRefetching && !feed.isFetchingNextPage}
-      onRefresh={() => void feed.refetch()}
-      onEndReachedThreshold={0.4}
-      onEndReached={() => {
-        if (feed.hasNextPage && !feed.isFetchingNextPage) void feed.fetchNextPage();
-      }}
-      ListHeaderComponent={
-        <View className="px-3 pb-1">
-          {dupeCount > 0 ? (
-            <Pressable
-              onPress={() => router.push("/duplicates")}
-              accessibilityRole="button"
-              className="mt-3 flex-row items-center gap-3 rounded-2xl px-4 py-3 active:opacity-70"
-              style={{ backgroundColor: colors.warnBg }}
-            >
-              <Icon icon={Copy} size={18} tone="fg" />
-              <Txt weight="medium" className="flex-1 text-sm" style={{ color: colors.warnFg }}>
-                {dupeCount} possible {dupeCount === 1 ? "duplicate" : "duplicates"}, likely from importing the same chat
-                twice
+    <>
+      <SectionList
+        className="flex-1 bg-bg"
+        sections={groupByDay(items)}
+        keyExtractor={(item, i) => `${item.type}-${item.at}-${i}`}
+        contentContainerClassName="px-2 pb-16"
+        stickySectionHeadersEnabled
+        refreshing={feed.isRefetching && !feed.isFetchingNextPage}
+        onRefresh={() => void feed.refetch()}
+        onEndReachedThreshold={0.4}
+        onEndReached={() => {
+          if (feed.hasNextPage && !feed.isFetchingNextPage) void feed.fetchNextPage();
+        }}
+        ListHeaderComponent={
+          <View className="px-3 pb-1">
+            {dupeCount > 0 ? (
+              <Pressable
+                onPress={() => router.push("/duplicates")}
+                accessibilityRole="button"
+                className="mt-3 flex-row items-center gap-3 rounded-2xl px-4 py-3 active:opacity-70"
+                style={{ backgroundColor: colors.warnBg }}
+              >
+                <Icon icon={Copy} size={18} tone="fg" />
+                <Txt weight="medium" className="flex-1 text-sm" style={{ color: colors.warnFg }}>
+                  {dupeCount} possible {dupeCount === 1 ? "duplicate" : "duplicates"}, likely from importing the same chat
+                  twice
+                </Txt>
+                <Txt weight="semibold" className="text-sm" style={{ color: colors.warnFg }}>
+                  Review
+                </Txt>
+              </Pressable>
+            ) : null}
+            {feed.error ? (
+              <Txt tone="danger" className="mt-2 text-sm">
+                {feed.error.message}
               </Txt>
-              <Txt weight="semibold" className="text-sm" style={{ color: colors.warnFg }}>
-                Review
-              </Txt>
-            </Pressable>
-          ) : null}
-          {feed.error ? (
-            <Txt tone="danger" className="mt-2 text-sm">
-              {feed.error.message}
-            </Txt>
-          ) : null}
-        </View>
-      }
-      renderSectionHeader={({ section }) => (
-        <View className="flex-row justify-between bg-bg px-3 pb-1 pt-6">
-          <Txt weight="semibold" className="text-sm">
-            {dayHeading(section.day)}
-          </Txt>
-          {section.spent > 0 ? (
-            <Txt tone="muted" className="text-sm">
-              {formatPaise(section.spent)} spent
-            </Txt>
-          ) : null}
-        </View>
-      )}
-      renderItem={({ item }) => renderItem(item)}
-      ListFooterComponent={
-        feed.isFetchingNextPage ? <ActivityIndicator className="mt-4" color={colors.muted} /> : undefined
-      }
-      ListEmptyComponent={
-        feed.isLoading ? (
-          <ActivityIndicator className="mt-10" color={colors.muted} />
-        ) : (
-          <View className="mt-12 items-center px-8">
-            <Coin size={56} variant="bare" mood="default" />
-            <Txt weight="semibold" className="mt-4 text-lg">
-              Nothing here yet
-            </Txt>
-            <Txt tone="muted" className="mt-1 text-center text-sm leading-5">
-              Everything you log shows up here day by day, along with paybacks and plan changes.
-            </Txt>
-            <Button
-              label="Log an expense"
-              onPress={() => router.navigate({ pathname: "/", params: { compose: "type" } })}
-              className="mt-5 self-stretch"
-            />
+            ) : null}
           </View>
-        )
-      }
-    />
+        }
+        renderSectionHeader={({ section }) => (
+          <View className="flex-row justify-between bg-bg px-3 pb-1 pt-6">
+            <Txt weight="semibold" className="text-sm">
+              {dayHeading(section.day)}
+            </Txt>
+            {section.spent > 0 ? (
+              <Txt tone="muted" className="text-sm">
+                {formatPaise(section.spent)} spent
+              </Txt>
+            ) : null}
+          </View>
+        )}
+        renderItem={({ item }) => renderItem(item)}
+        ListFooterComponent={
+          feed.isFetchingNextPage ? <ActivityIndicator className="mt-4" color={colors.muted} /> : undefined
+        }
+        ListEmptyComponent={
+          feed.isLoading ? (
+            <ActivityIndicator className="mt-10" color={colors.muted} />
+          ) : (
+            <View className="mt-12 items-center px-8">
+              <Coin size={56} variant="bare" mood="default" />
+              <Txt weight="semibold" className="mt-4 text-lg">
+                Nothing here yet
+              </Txt>
+              <Txt tone="muted" className="mt-1 text-center text-sm leading-5">
+                Everything you log shows up here day by day, along with paybacks and plan changes.
+              </Txt>
+              <Button
+                label="Log an expense"
+                onPress={() => router.navigate({ pathname: "/", params: { compose: "type" } })}
+                className="mt-5 self-stretch"
+              />
+            </View>
+          )
+        }
+      />
+      <PaybackSheet item={open?.type === "payback" ? open : null} onClose={close} />
+      <DebtSheet
+        item={open?.type === "debt" ? open : null}
+        categories={meta.data?.categories ?? []}
+        people={meta.data?.people ?? []}
+        onClose={close}
+      />
+      <SetAsideSheet item={open?.type === "bank" ? open : null} accounts={accounts} onClose={close} />
+    </>
   );
 }

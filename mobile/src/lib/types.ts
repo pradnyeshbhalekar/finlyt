@@ -11,7 +11,8 @@ export type Account = {
   is_primary: boolean;
 };
 
-export type Category = { id: number; name: string; emoji: string; color: string };
+/** `hidden`: put away in Categories. Still named on old entries, but not offered in pickers. */
+export type Category = { id: number; name: string; emoji: string; color: string; hidden?: boolean };
 
 export type Person = { id: number; name: string };
 

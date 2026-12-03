@@ -308,6 +308,20 @@ A budget to stay inside for a trip, not an itinerary. Example: Alibaug with frie
 
 **As built (2026-11-21).** Migration `c1d5a9e3f7b2`; `services/trips.py`, `routes/trips.py`, `GTripTurn` in `gemini.py`; app: `app/trip/chat.tsx`, `app/trip/[id].tsx`, `components/trip-ask.tsx`, a Trips group on the Plan tab. No native change. Later: a month report section, an Ask tool, changing a trip by chatting.
 
+## Editing after saving (2026-12-03)
+
+The user: "let the user edit everything later, from budget to everything". Everything saved can be changed or removed afterwards, by hand, without the check-in chat or logging it again.
+
+- **Entries:** any day (a month calendar, nothing after now) and any time (`components/when-sheet.tsx`: am/pm required, since "7:30" could be either), every payment's account and amount, a second payment, the split, the note. A payment matched to a bank payment keeps its amount, and the entry keeps the bank's date and time.
+- **Paybacks:** amount, date, delete (`PATCH`/`DELETE /api/paybacks`, by the group's `settlement_ids`). A change removes the payback and runs `settle()` again, so it's still spread over the oldest dues first. Deleting a payback reopens its dues and unlocks the entry's split.
+- **Money I owe:** who, how much, what for, date, category, delete. Once paid back, the person and amount stay until the repayment entry is deleted. Deleting a repayment entry reopens the debt.
+- **Bank payments set aside** (transfer, income, ignored): switch between them, or put one back to log (only within the 14 days To log looks back).
+- **People** (Settings → People): rename, merge (asked, never automatic; the old name becomes an alias), forget an alias, delete someone nothing links to.
+- **Plan tab:** the month's budget, daily limit, bigger days, and planned items (add, change, delete), directly. Whether it still fits is shown live; the only suggestion is a limit to tap, and nothing else changes on its own. Limits change from today; past days and past months stay as they were.
+- **What Finlyt remembers:** income and its note, each EMI (name, monthly, total, paid before Finlyt, category, note, or add one), notes (edit or add). Habits: name and linked goal, once decided.
+- **Categories** (Settings → Categories): add, rename, hide, show again, reorder. Never deleted: a hidden one stays on its entries (`/meta` lists it with `hidden: true`) and is left out of pickers. Renaming a default only means quick parse hands those words to Gemini.
+- **Trips:** name, place, dates (the parts on days can move along, if the user says so), people, notes; a part's kind, day and name. **Goals:** money in or out (amount, note, when, delete), archive and bring back. **Accounts:** bank or cash (not a bank account that has bank messages).
+
 ## Environment files
 
 Real values never get committed. Only the `.env.example` files are in git.

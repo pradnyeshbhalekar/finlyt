@@ -77,11 +77,15 @@ more than its amount. Extra paid on top in cash ("plus 30 cash") is a separate C
 means Cash; "upi", "gpay", "phonepe", "paytm" or "card" means my primary account.
 - total is the full amount paid and equals the sum of payments. my_share is my part. owed_by \
 says who owes me what, and total = my_share + the sum of owed_by. If I treated someone, nobody \
-owes me and my_share = total.
+owes me and my_share = total. If I give my share ("485 (280 my share)") but don't say who owes \
+the rest, set my_share to what I said, leave that person out of owed_by and ask who owes me the \
+rest. Never make up a person ("Someone", "Friend").
 - category: exactly one of my category names. Use Other if none fits.
 - time: when the spending happened, "YYYY-MM-DD HH:MM" in IST. Use the transaction's time when \
 linked to one, otherwise work it out from what I said ("lunch", "subah", "this morning", \
-"kal"/"yesterday", "last night"). If I don't say, use now.
+"kal"/"yesterday", "last night"). If I don't say, use now. A note can cover several days, with a \
+day written above its items ("30th november -", "1st dec", "yesterday:"): each item gets the day \
+it's under. A day with no time is 12:00 that day, not 00:00.
 - settlements: people paying me back ("rahul ne 200 wapas diye", "rahul paid me back 200"). \
 txn is the credit transaction label it arrived as, or null if it was cash.
 - transfers: transactions that only move money between my own accounts, or ATM withdrawals.
@@ -257,6 +261,8 @@ def _guess_category(ctx: LogContext, text: str) -> str:
 
 _LABEL = re.compile(r"^\s*T(\d+)\s*$", re.IGNORECASE)
 _CASH_WORDS = {"cash", "wallet", "nakad"}
+# Not a person: a split with nobody named becomes a question, not a made-up "Someone".
+NOT_A_NAME = {"someone", "somebody", "anyone", "unknown", "other", "others", "friend", "friends", "person", "people", "them", "?"}
 
 
 class _Resolver:
@@ -311,6 +317,10 @@ class _Resolver:
                 if parsed > self.now + timedelta(minutes=5):
                     issues.append("The time Gemini gave is in the future, so it's set to now")
                     return to_ist_iso(self.now) or ""
+                if (parsed.hour, parsed.minute) == (0, 0):
+                    # A day with no time comes back as midnight. Noon, as import and receipts use,
+                    # sits inside the day (or now, for this morning).
+                    parsed = min(parsed.replace(hour=12), self.now)
                 return to_ist_iso(parsed) or ""
             except ValueError:
                 issues.append(f'Couldn\'t read the time "{raw}", so it\'s set to now')
@@ -380,16 +390,23 @@ class _Resolver:
         dues = []
         for o in g.owed_by:
             amount = to_paise(o.amount)
-            if amount > 0 and o.person.strip():
+            if amount > 0 and o.person.strip() and o.person.strip().lower() not in NOT_A_NAME:
                 dues.append({"person_name": self.person_name(o.person), "amount_paise": amount})
         dues_total = sum(d["amount_paise"] for d in dues)
+        said = to_paise(g.my_share)
         share = total - dues_total
         if share < 0:
             issues.append(f"People owe {rupees(dues_total)}, more than the {rupees(total)} paid")
-        elif share != to_paise(g.my_share):
+        elif 0 <= said < share:
+            # "485 (280 my share)" with nobody named for the rest: keep the share I gave and ask
+            # who owes the rest. The due has no name, so it can't be saved until I say.
+            rest = share - said
+            dues.append({"person_name": "", "amount_paise": rest})
+            share = said
+            issues.append(f"You said {rupees(said)} was yours. Who owes you the other {rupees(rest)}?")
+        elif share != said:
             issues.append(
-                f"Gemini said your share was {rupees(to_paise(g.my_share))}; "
-                f"it's {rupees(share)} once the dues are taken off"
+                f"Gemini said your share was {rupees(said)}; it's {rupees(share)} once the dues are taken off"
             )
 
         category, problem = self.category(g.category)

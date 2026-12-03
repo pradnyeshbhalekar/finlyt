@@ -20,7 +20,7 @@ export default function AddExpense() {
   const meta = useMeta();
   const create = useCreateExpense();
   const accounts = meta.data?.accounts ?? [];
-  const categories = meta.data?.categories ?? [];
+  const categories = (meta.data?.categories ?? []).filter((c) => !c.hidden);
   const primary = accounts.find((a) => a.is_primary) ?? accounts[0];
 
   const [amount, setAmount] = useState("");

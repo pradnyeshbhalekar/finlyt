@@ -2,7 +2,7 @@
 import { ArrowLeftRight, Check, CircleAlert, HandCoins, Pencil, UserRound, X } from "lucide-react-native";
 import { View } from "react-native";
 
-import { dayLabel, isoDate, whenLabel } from "@/lib/dates";
+import { dayHeading, dayLabel, isoDate, timeLabel, whenLabel } from "@/lib/dates";
 import { formatPaise } from "@/lib/money";
 import type { Account, Category, Proposal } from "@/lib/types";
 
@@ -38,8 +38,15 @@ export function ProposalCard({
     (proposal.debts?.length ?? 0) +
     (proposal.repayments?.length ?? 0);
   const txnLabel = (id: number) => proposal.txns.find((t) => t.id === id);
+  const dayOf = (iso: string) => isoDate(new Date(iso));
+  // A note can cover several days ("30th november - … 1st dec - …"): then the entries are shown
+  // under their days, and a day is changed in Edit. The one-tap day chips are only for a note
+  // whose entries are all on one day, because they move every entry to the day picked.
+  const manyDays = new Set(proposal.expenses.map((e) => dayOf(e.occurred_at))).size > 1;
   // The day can be changed for entries that aren't linked to a bank payment (those keep the bank's time).
-  const movable = proposal.expenses.find((e) => !e.payments.some((p) => p.bank_txn_id));
+  const movable = manyDays ? undefined : proposal.expenses.find((e) => !e.payments.some((p) => p.bank_txn_id));
+  // "485 (280 my share)" with nobody named for the rest: it isn't saved until you say who.
+  const unanswered = proposal.expenses.some((e) => e.dues.some((d) => !d.person_name.trim()));
 
   return (
     <View className="rounded-3xl bg-surface p-4">
@@ -58,17 +65,29 @@ export function ProposalCard({
 
       {proposal.expenses.map((e, i) => {
         const paid = e.payments.map((p) => accounts.get(p.account_id)?.name ?? "Account").join(" + ");
-        const owed = e.dues.map((d) => `${d.person_name} owes ${formatPaise(d.amount_paise)}`).join(", ");
+        const owed = e.dues
+          .map((d) => `${d.person_name.trim() || "Someone you haven't named"} owes ${formatPaise(d.amount_paise)}`)
+          .join(", ");
         const category = e.category_id != null ? categories.get(e.category_id)?.name : undefined;
+        const day = dayOf(e.occurred_at);
+        const newDay = manyDays && (i === 0 || dayOf(proposal.expenses[i - 1].occurred_at) !== day);
         return (
-          <View key={`e${i}`} className="flex-row gap-3 py-2.5">
+          <View key={`e${i}`}>
+            {newDay ? (
+              <Txt weight="semibold" tone="muted" className={`text-xs uppercase tracking-wider ${i === 0 ? "mt-2" : "mt-4"}`}>
+                {dayHeading(day)}
+              </Txt>
+            ) : null}
+            <View className="flex-row gap-3 py-2.5">
             <CategoryBadge name={category} size={36} />
             <View className="flex-1">
               <Txt weight="medium" className="text-base" numberOfLines={2}>
                 {e.description}
               </Txt>
               <Txt tone="muted" className="mt-0.5 text-sm">
-                {[whenLabel(e.occurred_at), category, paid, owed].filter(Boolean).join(" · ")}
+                {[manyDays ? timeLabel(e.occurred_at) : whenLabel(e.occurred_at), category, paid, owed]
+                  .filter(Boolean)
+                  .join(" · ")}
               </Txt>
               {e.issues.map((issue, j) => (
                 <Txt key={j} tone="warn" className="mt-1 text-sm">
@@ -85,6 +104,7 @@ export function ProposalCard({
                   of {formatPaise(e.total_paise)}
                 </Txt>
               ) : null}
+            </View>
             </View>
           </View>
         );
@@ -201,9 +221,20 @@ export function ProposalCard({
         </View>
       ) : null}
 
+      {manyDays ? (
+        <Txt tone="muted" className="mt-3 text-sm">
+          Wrong day for something? Tap Edit to change it.
+        </Txt>
+      ) : null}
+
       <View className="mt-4 flex-row gap-3">
         <Button label="Edit" icon={Pencil} variant="secondary" onPress={onEdit} disabled={saving} className="flex-1" />
-        <Button label="Save" icon={Check} onPress={onSave} loading={saving} className="flex-1" />
+        {unanswered ? (
+          // Nothing Finlyt isn't sure of is saved: say who owes the rest (or remove the row) in Edit.
+          <Button label="Say who owes" icon={UserRound} onPress={onEdit} disabled={saving} className="flex-1" />
+        ) : (
+          <Button label="Save" icon={Check} onPress={onSave} loading={saving} className="flex-1" />
+        )}
       </View>
     </View>
   );

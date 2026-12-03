@@ -365,15 +365,71 @@ def add_item(s: Session, trip: Trip, data) -> TripItem:
     )
     trip.items.append(item)
     s.flush()
+    _resort(s, trip)
+    return item
+
+
+def _resort(s: Session, trip: Trip) -> None:
     for order, existing in enumerate(_sorted_items(list(trip.items))):
         existing.sort_order = order
     s.flush()
-    return item
+    # The loaded list keeps its old order otherwise, and the reply is built from it.
+    trip.items.sort(key=lambda i: (i.sort_order, i.id))
+
+
+def update_trip(s: Session, trip: Trip, patch) -> Trip:
+    """Change a trip's own details: name, place, dates, people, notes. Limits are my share, so a
+    different number of people leaves them as they are. Entries stay in the trip whatever its dates
+    (they were put in it); only the list of other entries on its days follows the new dates."""
+    fields = patch.model_fields_set
+    starts_on = patch.starts_on or trip.starts_on
+    ends_on = patch.ends_on or trip.ends_on
+    if ends_on < starts_on:
+        raise ApiError(422, "bad_dates", "The trip would end before it starts")
+    if (ends_on - starts_on).days > 60:
+        raise ApiError(422, "bad_dates", "A trip can be at most 60 days")
+    shift = starts_on - trip.starts_on if patch.move_days else timedelta(0)
+    outside = [
+        i for i in trip.items if i.day is not None and not (starts_on <= i.day + shift <= ends_on)
+    ]
+    if outside:
+        # Never dropped or moved on a guess: the app shows these and asks what to do.
+        names = ", ".join(f"{i.label} ({_day_label(i.day + shift)})" for i in outside[:4])
+        raise ApiError(
+            409,
+            "parts_outside",
+            f"{names} would be outside the new dates. Change {'its' if len(outside) == 1 else 'their'} day or remove "
+            f"{'it' if len(outside) == 1 else 'them'} first.",
+            {"item_ids": [i.id for i in outside]},
+        )
+    if patch.name is not None:
+        trip.name = patch.name
+    if "place" in fields:
+        trip.place = patch.place or None
+    if "notes" in fields:
+        trip.notes = patch.notes or None
+    if patch.people is not None:
+        trip.people = patch.people
+    for item in trip.items:
+        if item.day is not None:
+            item.day = item.day + shift
+    trip.starts_on, trip.ends_on = starts_on, ends_on
+    s.flush()
+    return trip
 
 
 def update_item(s: Session, trip: Trip, item_id: int, patch) -> TripItem:
     item = _item(trip, item_id)
     fields = patch.model_fields_set
+    if "day" in fields and patch.day is not None and not (trip.starts_on <= patch.day <= trip.ends_on):
+        raise ApiError(422, "bad_date", f"{_day_label(patch.day)} is outside the trip")
+    regroup = False
+    if patch.kind is not None and patch.kind != item.kind:
+        item.kind = patch.kind
+        regroup = True
+    if "day" in fields and patch.day != item.day:
+        item.day = patch.day  # null: the whole trip
+        regroup = True
     if patch.label is not None:
         item.label = patch.label
     if patch.status is not None:
@@ -394,6 +450,8 @@ def update_item(s: Session, trip: Trip, item_id: int, patch) -> TripItem:
     if item.paid_paise == 0:
         item.paid_logged = None
     s.flush()
+    if regroup:
+        _resort(s, trip)  # shown under its new day, in the usual order
     return item
 
 

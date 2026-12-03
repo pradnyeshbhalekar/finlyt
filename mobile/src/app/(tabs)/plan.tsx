@@ -1,7 +1,8 @@
 // Plan: this month's budget, today's limit and what's left, what's been saved for surprises,
-// the bigger spends set aside, and the Sunday check-in. Talk to Finlyt to make or change it.
+// the bigger spends set aside, and the Sunday check-in. Talk to Finlyt to make or change it, or
+// change the budget, the limits and what's set aside here directly (components/plan-edit.tsx).
 import { router } from "expo-router";
-import { BookmarkCheck, CalendarClock, ChartColumn, Check, ChevronRight, Luggage, MessagesSquare, PiggyBank, Plus, Repeat, Target } from "lucide-react-native";
+import { BookmarkCheck, CalendarClock, ChartColumn, Check, ChevronRight, Gauge, Luggage, MessagesSquare, PiggyBank, Plus, Repeat, Target, Wallet } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -10,14 +11,16 @@ import { Coin } from "@/components/brand";
 import { habitIcon } from "@/components/habit-sheet";
 import { CategoryBadge } from "@/components/category-icon";
 import { Group, GroupItem, GroupLabel } from "@/components/group";
+import { BudgetSheet, LimitsSheet, PlannedItemSheet, shortDate } from "@/components/plan-edit";
 import { TourTarget } from "@/components/tour";
 import { formatClock, TimePickerSheet } from "@/components/time-picker";
 import { Button, Icon, Sheet, Txt } from "@/components/ui";
+import { useDeletePlannedItem, type EditablePlanStatus } from "@/lib/edit-plan";
 import { formatPaise } from "@/lib/money";
 import { DEFAULT_CHECK_IN, getCheckIn, saveCheckIn, WEEKDAYS, type CheckIn, type ReminderTime } from "@/lib/notifications";
 import { goalNote } from "@/lib/goals";
 import { countNote, ruleNote, weekNote } from "@/lib/habits";
-import { useGoals, useHabits, useMeta, usePlan, useSavingPlan, useTrips } from "@/lib/queries";
+import { useGoals, useHabits, useMemory, useMeta, usePlan, useSavingPlan, useTrips } from "@/lib/queries";
 import { tripNote } from "@/lib/trips";
 import type { PlannedItem } from "@/lib/types";
 import { useTheme } from "@/lib/theme";
@@ -29,11 +32,6 @@ function Bar({ ratio, danger = false }: { ratio: number; danger?: boolean }) {
       <View className={`h-2 rounded-full ${danger ? "bg-danger" : "bg-brand"}`} style={{ width: `${pct}%` }} />
     </View>
   );
-}
-
-function shortDate(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 }
 
 const appear = (i: number) => FadeInDown.delay(80 * i).duration(400);
@@ -86,8 +84,11 @@ export default function PlanOverview() {
   const [checkIn, setCheckIn] = useState<CheckIn>(DEFAULT_CHECK_IN);
   const [picking, setPicking] = useState(false);
   const [round, setRound] = useState(0);
-  const [sheet, setSheet] = useState<"limits" | "buffer" | null>(null);
-  const [item, setItem] = useState<PlannedItem | null>(null);
+  const [sheet, setSheet] = useState<"limits" | "buffer" | "budget" | null>(null);
+  // The set-aside item open in its sheet, or "new" to add one.
+  const [item, setItem] = useState<PlannedItem | "new" | null>(null);
+  const removeItem = useDeletePlannedItem();
+  const memory = useMemory();
   const goals = useGoals();
   const goalItems = (goals.data?.items ?? []).filter((g) => !g.archived);
   const saving = useSavingPlan();
@@ -106,8 +107,12 @@ export default function PlanOverview() {
     void plan.refetch(); // the day decides when a check-in is due and where weeks start
   }
 
-  const st = plan.data;
+  const st = plan.data as EditablePlanStatus | undefined;
   const categories = new Map((meta.data?.categories ?? []).map((c) => [c.id, c]));
+  // A set-aside item with an active commitment's own name is that commitment (as the check-in has it).
+  const same = (a: string) => a.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+  const commitmentFor = (i: PlannedItem | "new" | null) =>
+    i && i !== "new" ? (memory.data?.commitments.find((c) => c.active && same(c.title) === same(i.description))?.title ?? null) : null;
   const month = st ? new Date(`${st.month}T00:00:00`).toLocaleDateString("en-IN", { month: "long" }) : "";
   // The report, the memory and the check-in day: shown with or without a plan.
   const links = (
@@ -236,6 +241,21 @@ export default function PlanOverview() {
       onDone={(time, weekday) => void changeCheckIn(time, weekday)}
     />
   );
+  const editSheets = st ? (
+    <>
+      <BudgetSheet visible={sheet === "budget"} onClose={() => setSheet(null)} st={st} />
+      <LimitsSheet visible={sheet === "limits"} onClose={() => setSheet(null)} st={st} />
+      <PlannedItemSheet
+        visible={item !== null}
+        onClose={() => setItem(null)}
+        st={st}
+        item={item === "new" ? null : item}
+        categories={meta.data?.categories ?? []}
+        commitment={commitmentFor(item)}
+        onDelete={(id) => removeItem.mutate(id)}
+      />
+    </>
+  ) : null;
   const footer = (
     <View className="px-5 pb-3 pt-2">
       <Button
@@ -274,6 +294,11 @@ export default function PlanOverview() {
                 : `Tell Finlyt your budget for the month and what's coming up. You'll get limits that fit how you spend, and a short check-in every ${WEEKDAYS[checkIn.weekday]}.`}
             </Txt>
           </Animated.View>
+          {st && !plan.error ? (
+            <Animated.View entering={appear(2)}>
+              <Button label="Set the budget myself" variant="secondary" onPress={() => setSheet("budget")} className="mt-5 self-start" />
+            </Animated.View>
+          ) : null}
           </TourTarget>
           {savingCard ? (
             <Animated.View entering={appear(3)} className="mt-8">
@@ -288,6 +313,7 @@ export default function PlanOverview() {
         </ScrollView>
         {footer}
         {picker}
+        {editSheets}
       </View>
     );
   }
@@ -297,6 +323,7 @@ export default function PlanOverview() {
   const bigDays = st.plan?.big_days_per_week ?? 0;
   const left = st.today_left_paise ?? 0;
   const buffer = st.buffer_paise;
+  const fit = st.fit;
 
   return (
     <View className="flex-1 bg-bg">
@@ -307,7 +334,7 @@ export default function PlanOverview() {
             <Pressable
               onPress={() => setSheet("limits")}
               accessibilityRole="button"
-              accessibilityHint="Shows your limits"
+              accessibilityHint="Shows and changes your limits"
               className="rounded-3xl bg-surface p-5 active:opacity-80"
             >
               <View className="flex-row items-center justify-between">
@@ -363,34 +390,80 @@ export default function PlanOverview() {
         </Animated.View>
         </TourTarget>
 
-        {st.planned_items.length > 0 ? (
-          <Animated.View entering={appear(2)}>
-            <GroupLabel>Set aside this month</GroupLabel>
-            <Group>
-              {st.planned_items.map((item, i) => {
-                const paid = (item.spent_paise ?? 0) >= item.amount_paise;
-                return (
-                  <GroupItem
-                    key={item.id ?? i}
-                    first={i === 0}
-                    leading={
-                      <CategoryBadge name={item.category_id != null ? categories.get(item.category_id)?.name : null} size={36} />
-                    }
-                    title={item.description}
-                    subtitle={[item.due_on ? shortDate(item.due_on) : null, paid ? "Paid" : null].filter(Boolean).join(" · ") || undefined}
-                    trailing={
-                      <View className="flex-row items-center gap-1.5">
-                        {paid ? <Icon icon={Check} size={16} tone="accent" /> : null}
-                        <Txt weight="semibold">{formatPaise(item.amount_paise)}</Txt>
-                      </View>
-                    }
-                    onPress={() => setItem(item)}
-                  />
-                );
-              })}
-            </Group>
-          </Animated.View>
-        ) : null}
+        <Animated.View entering={appear(2)}>
+          <GroupLabel>Budget and limits</GroupLabel>
+          <Group>
+            <GroupItem
+              first
+              icon={Wallet}
+              title={`${month} budget`}
+              subtitle={
+                budget
+                  ? `${formatPaise(st.spent_month_paise)} spent${st.planned_left_paise > 0 ? `, ${formatPaise(st.planned_left_paise)} set aside` : ""}`
+                  : "Not set yet"
+              }
+              trailing={budget ? <Txt weight="semibold">{formatPaise(budget)}</Txt> : undefined}
+              onPress={() => setSheet("budget")}
+            />
+            <GroupItem
+              icon={Gauge}
+              title="Daily limit"
+              subtitle={
+                st.plan
+                  ? bigDays > 0 && st.plan.big_day_limit_paise
+                    ? `${formatPaise(st.plan.daily_limit_paise)} most days, up to ${formatPaise(st.plan.big_day_limit_paise)} on ${bigDays} a week`
+                    : `${formatPaise(st.plan.daily_limit_paise)} a day`
+                  : "Not set yet"
+              }
+              onPress={() => setSheet("limits")}
+            />
+          </Group>
+          {fit && fit.spare_paise < 0 ? (
+            <Txt tone="warn" className="mt-2 px-1 text-sm leading-5">
+              {fit.room_paise <= 0
+                ? `Spent and set aside already use up the ${month} budget. `
+                : `Your limits come to ${formatPaise(fit.projected_paise)} by the end of ${month}, ${formatPaise(-fit.spare_paise)} more than the ${formatPaise(fit.room_paise)} left. `}
+              Change the budget, the limits or what&apos;s set aside, or leave it as it is.
+            </Txt>
+          ) : null}
+        </Animated.View>
+
+        <Animated.View entering={appear(2)}>
+          <GroupLabel>Set aside this month</GroupLabel>
+          <Group>
+            {st.planned_items.map((p, i) => {
+              const paid = (p.spent_paise ?? 0) >= p.amount_paise;
+              return (
+                <GroupItem
+                  key={p.id ?? i}
+                  first={i === 0}
+                  leading={<CategoryBadge name={p.category_id != null ? categories.get(p.category_id)?.name : null} size={36} />}
+                  title={p.description}
+                  subtitle={[p.due_on ? shortDate(p.due_on) : null, paid ? "Paid" : null].filter(Boolean).join(" · ") || undefined}
+                  trailing={
+                    <View className="flex-row items-center gap-1.5">
+                      {paid ? <Icon icon={Check} size={16} tone="accent" /> : null}
+                      <Txt weight="semibold">{formatPaise(p.amount_paise)}</Txt>
+                    </View>
+                  }
+                  onPress={() => setItem(p)}
+                />
+              );
+            })}
+            <GroupItem
+              first={st.planned_items.length === 0}
+              icon={Plus}
+              title="Set something aside"
+              subtitle={st.planned_items.length ? undefined : "Rent, a bill, a gift: bigger things this month"}
+              onPress={() => setItem("new")}
+            />
+          </Group>
+          {removeItem.error ? (
+            <Txt tone="danger" className="mt-2 px-1 text-sm">
+              {removeItem.error.message}
+            </Txt>
+          ) : null}
+        </Animated.View>
 
         {savingCard ? (
           <Animated.View entering={appear(3)} className="mt-8">
@@ -433,44 +506,6 @@ export default function PlanOverview() {
       {footer}
       {picker}
 
-      <Sheet visible={sheet === "limits"} onClose={() => setSheet(null)}>
-        <Txt weight="semibold" className="text-lg">
-          Your limits
-        </Txt>
-        <View className="mt-4 gap-3">
-          <View className="flex-row justify-between">
-            <Txt tone="muted">Usual day</Txt>
-            <Txt weight="semibold">{formatPaise(st.plan?.daily_limit_paise ?? 0)}</Txt>
-          </View>
-          {bigDays > 0 && st.plan?.big_day_limit_paise ? (
-            <View className="flex-row justify-between">
-              <Txt tone="muted">Bigger days</Txt>
-              <Txt weight="semibold">
-                {bigDays} a week, up to {formatPaise(st.plan.big_day_limit_paise)}
-              </Txt>
-            </View>
-          ) : null}
-          <View className="flex-row justify-between">
-            <Txt tone="muted">Spent today</Txt>
-            <Txt weight="semibold">{formatPaise(st.today_spent_paise)}</Txt>
-          </View>
-        </View>
-        <Txt tone="muted" className="mt-4 text-sm leading-5">
-          {bigDays > 0
-            ? "A day you go past the usual limit uses one of the week's bigger days. Limits stay the same until your next check-in."
-            : "Your limit stays the same until your next check-in."}
-        </Txt>
-        <Button
-          label="Change them with Finlyt"
-          icon={MessagesSquare}
-          onPress={() => {
-            setSheet(null);
-            router.push("/plan/chat");
-          }}
-          className="mt-5"
-        />
-      </Sheet>
-
       <Sheet visible={sheet === "buffer"} onClose={() => setSheet(null)}>
         <Txt weight="semibold" className="text-lg">
           {buffer >= 0 ? `${formatPaise(buffer)} saved for surprises` : `${formatPaise(-buffer)} over plan`}
@@ -482,36 +517,7 @@ export default function PlanOverview() {
         <Button label="Got it" variant="secondary" onPress={() => setSheet(null)} className="mt-5" />
       </Sheet>
 
-      <Sheet visible={item !== null} onClose={() => setItem(null)}>
-        {item ? (
-          <>
-            <Txt weight="semibold" className="text-lg">
-              {item.description}
-            </Txt>
-            <Txt tone="muted" className="mt-1">
-              {formatPaise(item.amount_paise)} set aside{item.due_on ? ` for ${shortDate(item.due_on)}` : ""}
-            </Txt>
-            <View className="mt-4">
-              <Bar ratio={Math.min((item.spent_paise ?? 0) / Math.max(item.amount_paise, 1), 1)} danger={false} />
-              <Txt tone="muted" className="mt-2 text-sm">
-                {(item.spent_paise ?? 0) >= item.amount_paise
-                  ? "Paid"
-                  : `${formatPaise(item.spent_paise ?? 0)} spent so far`}
-              </Txt>
-            </View>
-            <Button
-              label="Change it in a check-in"
-              icon={MessagesSquare}
-              variant="secondary"
-              onPress={() => {
-                setItem(null);
-                router.push("/plan/chat");
-              }}
-              className="mt-5"
-            />
-          </>
-        ) : null}
-      </Sheet>
+      {editSheets}
     </View>
   );
 }

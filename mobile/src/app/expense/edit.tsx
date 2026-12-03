@@ -1,7 +1,8 @@
-// Fix a saved entry: what it was for, its category, who owes you part of it, and (for a plain
-// entry) the amount and how it was paid. Opened by the pencil on an entry's sheet. An entry paid
-// two ways or matched to a bank payment keeps its amount, and once someone has paid part of
-// their share back the split is locked. The date is changed on the entry's sheet.
+// Fix anything about a saved entry: when it was, what it was for, its category, how it was paid
+// and how much, who owes you part of it, and the note. Opened by the pencil on an entry's sheet.
+// A payment matched to a bank payment keeps its amount (and the entry keeps the bank's date and
+// time), and once someone has paid part of their share back the split is locked until that
+// payback is changed or deleted.
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Plus, X } from "lucide-react-native";
@@ -9,13 +10,16 @@ import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 
 import { categoryIcon } from "@/components/category-icon";
 import { KeyboardAware } from "@/components/keyboard";
-import { Button, Chip, Field, Icon, SectionLabel, Txt } from "@/components/ui";
+import { Button, Chip, Field, Icon, Row, SectionLabel, Txt } from "@/components/ui";
+import { WhenSheet } from "@/components/when-sheet";
+import { dateTimeLabel } from "@/lib/dates";
 import { formatPaise, parseRupees } from "@/lib/money";
 import { useExpense, useMeta, useUpdateExpense } from "@/lib/queries";
 import { useTheme } from "@/lib/theme";
 import type { Account, Category, Expense } from "@/lib/types";
 
 type Owe = { name: string; amount: string };
+type Pay = { account_id: number; amount: string; bank_txn_id: number | null };
 
 /** 45000 → "450", 45050 → "450.50" (what goes in the amount box). */
 function rupeeInput(paise: number): string {
@@ -47,18 +51,28 @@ export default function EditExpense() {
 
 function Form({ entry, accounts, categories }: { entry: Expense; accounts: Account[]; categories: Category[] }) {
   const update = useUpdateExpense();
-  // One payment that isn't tied to a bank payment: its amount and account can change.
-  const plain = entry.payments.length === 1 && !entry.payments[0].bank_txn_id;
+  // A payment matched to a bank payment keeps its amount and account; the others can change.
+  const linked = entry.payments.some((p) => p.bank_txn_id);
   // Once a friend has paid some of their share back, who owes what can't change any more.
   const locked = entry.dues.some((d) => d.settled_paise > 0 || d.status !== "open");
   const before = entry.dues.map((d) => ({ name: d.person_name, amount: rupeeInput(d.amount_paise) }));
   const [owes, setOwes] = useState<Owe[]>(before);
 
-  const [amount, setAmount] = useState(rupeeInput(entry.total_paise));
+  const paidBefore = entry.payments.map((p) => ({
+    account_id: p.account_id,
+    amount: rupeeInput(p.amount_paise),
+    bank_txn_id: p.bank_txn_id,
+  }));
+  const [pays, setPays] = useState<Pay[]>(paidBefore);
+  const [occurredAt, setOccurredAt] = useState(entry.occurred_at);
+  const [pickingWhen, setPickingWhen] = useState(false);
   const [description, setDescription] = useState(entry.description);
   const [categoryId, setCategoryId] = useState<number | null>(entry.category_id);
-  const [accountId, setAccountId] = useState<number | null>(entry.payments[0]?.account_id ?? null);
+  const [note, setNote] = useState(entry.note_raw ?? "");
   const [error, setError] = useState<string | null>(null);
+  const cash = accounts.find((a) => a.kind === "cash");
+  const accountName = (id: number) => accounts.find((a) => a.id === id)?.name ?? "Account";
+  const setPay = (i: number, change: Partial<Pay>) => setPays(pays.map((p, j) => (j === i ? { ...p, ...change } : p)));
 
   async function save() {
     if (!description.trim()) {
@@ -70,11 +84,15 @@ function Form({ entry, accounts, categories }: { entry: Expense; accounts: Accou
       description: description.trim(),
       category_id: categoryId,
     };
-    const total = plain ? parseRupees(amount) : entry.total_paise;
-    if (!total) {
-      setError("Enter the amount you paid.");
+    if (occurredAt !== entry.occurred_at) patch.occurred_at = occurredAt;
+    if (note.trim() !== (entry.note_raw ?? "").trim()) patch.note_raw = note.trim() || null;
+
+    const payments = pays.map((p) => ({ account_id: p.account_id, amount_paise: parseRupees(p.amount) ?? 0, bank_txn_id: p.bank_txn_id }));
+    if (payments.some((p) => !p.amount_paise)) {
+      setError(payments.length === 1 ? "Enter the amount you paid." : "Each payment needs an amount.");
       return;
     }
+    const total = payments.reduce((sum, p) => sum + p.amount_paise, 0);
     const dues: { person_name: string; amount_paise: number }[] = [];
     for (const owe of owes) {
       if (!owe.name.trim() && !owe.amount.trim()) continue;
@@ -94,15 +112,15 @@ function Form({ entry, accounts, categories }: { entry: Expense; accounts: Accou
       dues.length !== before.length ||
       dues.some((d, i) => d.person_name !== before[i].name || d.amount_paise !== parseRupees(before[i].amount));
     if (changedSplit && !locked) patch.dues = dues;
-    if (plain) {
-      if (accountId == null) {
-        setError("Pick how you paid.");
-        return;
-      }
-      if (total !== entry.total_paise || accountId !== entry.payments[0].account_id) {
-        patch.payments = [{ account_id: accountId, amount_paise: total }];
-      }
-    }
+    const changedPayments =
+      payments.length !== paidBefore.length ||
+      payments.some(
+        (p, i) =>
+          p.account_id !== paidBefore[i].account_id ||
+          p.amount_paise !== parseRupees(paidBefore[i].amount) ||
+          p.bank_txn_id !== paidBefore[i].bank_txn_id,
+      );
+    if (changedPayments) patch.payments = payments;
     setError(null);
     try {
       await update.mutateAsync(patch);
@@ -115,25 +133,21 @@ function Form({ entry, accounts, categories }: { entry: Expense; accounts: Accou
   return (
     <View className="flex-1 bg-bg">
       <ScrollView className="flex-1" contentContainerClassName="px-5 pb-8 pt-2" keyboardShouldPersistTaps="handled">
-        {plain ? (
-          <Field label="Amount paid (₹)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="450" />
-        ) : (
-          <View className="mb-3 rounded-2xl bg-surface p-4">
-            <Txt weight="semibold" className="text-base">
-              {formatPaise(entry.total_paise)}
-            </Txt>
-            <Txt tone="muted" className="mt-1 text-sm leading-5">
-              {entry.payments.some((p) => p.bank_txn_id)
-                ? "The amount comes from a bank payment, so it stays as it is."
-                : "This was paid in more than one way. To change the amount, delete it and log it again."}
-            </Txt>
-          </View>
-        )}
         <Field label="What for?" value={description} onChangeText={setDescription} placeholder="Lunch with Rahul" maxLength={200} />
+
+        <SectionLabel className="mb-1 mt-1">When</SectionLabel>
+        <View className="-mx-3 mb-1">
+          <Row
+            title={dateTimeLabel(occurredAt)}
+            subtitle={linked ? "From the bank payment, so it stays as it is" : "Tap to change the day or time"}
+            onPress={linked ? undefined : () => setPickingWhen(true)}
+          />
+        </View>
+        <WhenSheet visible={pickingWhen} value={occurredAt} onClose={() => setPickingWhen(false)} onPick={setOccurredAt} />
 
         <SectionLabel className="mb-3 mt-4">Category</SectionLabel>
         <View className="flex-row flex-wrap">
-          {categories.map((c) => (
+          {categories.filter((c) => !c.hidden || c.id === entry.category_id).map((c) => (
             <Chip
               key={c.id}
               label={c.name}
@@ -144,15 +158,59 @@ function Form({ entry, accounts, categories }: { entry: Expense; accounts: Accou
           ))}
         </View>
 
-        {plain ? (
-          <>
-            <SectionLabel className="mb-3 mt-4">Paid with</SectionLabel>
-            <View className="flex-row flex-wrap">
-              {accounts.map((a) => (
-                <Chip key={a.id} label={a.name} selected={accountId === a.id} onPress={() => setAccountId(a.id)} />
-              ))}
+        <SectionLabel className="mb-3 mt-4">Paid with</SectionLabel>
+        {pays.map((p, i) =>
+          p.bank_txn_id ? (
+            <View key={i} className="mb-3 flex-row items-center justify-between rounded-2xl bg-surface p-4">
+              <View className="flex-1">
+                <Txt weight="medium">{accountName(p.account_id)}</Txt>
+                <Txt tone="muted" className="text-xs">
+                  Matched to a bank payment, so it stays as it is
+                </Txt>
+              </View>
+              <Txt weight="semibold">{formatPaise(parseRupees(p.amount) ?? 0)}</Txt>
             </View>
-          </>
+          ) : (
+            <View key={i} className="mb-1">
+              <View className="flex-row flex-wrap">
+                {accounts.map((a) => (
+                  <Chip key={a.id} label={a.name} selected={p.account_id === a.id} onPress={() => setPay(i, { account_id: a.id })} />
+                ))}
+              </View>
+              <View className="flex-row items-center gap-2">
+                <Field
+                  className="flex-1"
+                  value={p.amount}
+                  onChangeText={(amount) => setPay(i, { amount })}
+                  keyboardType="decimal-pad"
+                  placeholder="Amount (₹)"
+                  accessibilityLabel="Amount paid"
+                />
+                {pays.length > 1 ? (
+                  <Pressable
+                    onPress={() => setPays(pays.filter((_, j) => j !== i))}
+                    accessibilityLabel="Remove payment"
+                    hitSlop={12}
+                    className="mb-3 px-1"
+                  >
+                    <Icon icon={X} size={18} tone="muted" />
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          ),
+        )}
+        {(cash ?? accounts[0]) ? (
+          <Pressable
+            onPress={() => setPays([...pays, { account_id: (cash ?? accounts[0]).id, amount: "", bank_txn_id: null }])}
+            accessibilityRole="button"
+            className="min-h-11 flex-row items-center gap-1.5 self-start"
+          >
+            <Icon icon={Plus} size={16} tone="accent" />
+            <Txt weight="medium" tone="accent">
+              Another payment
+            </Txt>
+          </Pressable>
         ) : null}
 
         <SectionLabel className="mb-3 mt-4">Someone owes you part of it?</SectionLabel>
@@ -200,6 +258,16 @@ function Form({ entry, accounts, categories }: { entry: Expense; accounts: Accou
             </Pressable>
           </>
         )}
+
+        <SectionLabel className="mb-3 mt-4">Note</SectionLabel>
+        <Field
+          value={note}
+          onChangeText={setNote}
+          placeholder="Anything to remember about it"
+          multiline
+          maxLength={4000}
+          style={{ height: undefined, minHeight: 48, paddingTop: 12, paddingBottom: 12, textAlignVertical: "top" }}
+        />
       </ScrollView>
 
       {/* Save stays in reach, above the keyboard. */}

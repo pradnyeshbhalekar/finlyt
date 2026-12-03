@@ -7,6 +7,7 @@ from flask import Blueprint
 from ..auth import current_user
 from ..db import get_session
 from ..schemas import HabitRuleIn
+from ..schemas_plan import HabitPatch
 from ..services import habits, memory
 from ..timeutil import today_ist
 from ..validation import parse_body
@@ -47,6 +48,17 @@ def decide(key: str):
         memory.add_note(s, user_id, data.note)
     s.commit()
     return {**habits.habits(s, user_id, today), "update": update.json() if update else None}
+
+
+@bp.patch("/habits/<key>")
+def edit(key: str):
+    """Rename a habit or change its goal (null: none); the decision stays as it is."""
+    data = parse_body(HabitPatch)
+    s = get_session()
+    user_id = current_user().id
+    habits.edit_rule(s, user_id, key, {f: getattr(data, f) for f in data.model_fields_set})
+    s.commit()
+    return habits.habits(s, user_id, today_ist())
 
 
 @bp.delete("/habits/<key>")

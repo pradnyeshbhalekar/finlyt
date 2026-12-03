@@ -56,7 +56,7 @@ export default function PlanChat() {
 
   const categories = new Map((meta.data?.categories ?? []).map((c) => [c.id, c]));
   const hints = [
-    ...(meta.data?.categories ?? []).map((c) => c.name),
+    ...(meta.data?.categories ?? []).filter((c) => !c.hidden).map((c) => c.name),
     ...(meta.data?.accounts ?? []).map((a) => a.name),
     "budget", "rent", "lakh", "trip", "EMI",
   ];

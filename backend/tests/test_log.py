@@ -402,3 +402,57 @@ def test_with_nothing_picked_the_question_stays(client, me, app):
     app.extensions["finlyt.gemini"] = AskingForAmount()
     p = client.post("/api/log/propose", json={"text": "icecream from medical"}).get_json()
     assert p["expenses"] == [] and p["questions"] == ["What was the amount for the ice cream?"]
+
+
+def test_a_note_over_several_days_keeps_each_day_at_noon(client, me, gemini):
+    # "30th november - train 30 … 1st dec - emi 5000": a day with no time comes back as midnight.
+    gemini.answer = proposal(
+        questions=[],
+        expenses=[
+            GExpense(description="Train ticket", category="Transport", time="2026-11-30 00:00", total=30,
+                     my_share=30, payments=[GPayment(source="Kotak", amount=30)], owed_by=[]),
+            GExpense(description="Phone EMI", category="Bills", time="2026-12-01 00:00", total=5000,
+                     my_share=5000, payments=[GPayment(source="Kotak", amount=5000)], owed_by=[]),
+            GExpense(description="Chai", category="Food", time="2026-12-01 08:15", total=20,
+                     my_share=20, payments=[GPayment(source="Kotak", amount=20)], owed_by=[]),
+        ],
+    )
+    resp = client.post("/api/log/propose", json={"text": "30th november - train ticket 30\n1st dec - emi 5000"})
+    assert resp.status_code == 200, resp.get_json()
+    train, emi, chai = resp.get_json()["expenses"]
+    assert train["occurred_at"].startswith("2026-11-30T12:00")
+    assert emi["occurred_at"].startswith("2026-12-01T12:00")
+    assert chai["occurred_at"].startswith("2026-12-01T08:15")  # a time I gave stays
+    assert not train["issues"] and not emi["issues"]
+
+
+def test_a_share_with_nobody_named_for_the_rest_is_asked_not_guessed(client, me, gemini):
+    # "groceries 485 (280 my share)": the ₹205 isn't counted as mine, and nobody is made up.
+    gemini.answer = proposal(
+        questions=[],
+        expenses=[
+            GExpense(description="Groceries", category="Groceries", time="2026-12-01 00:00", total=485,
+                     my_share=280, payments=[GPayment(source="Kotak", amount=485)], owed_by=[]),
+            GExpense(description="Momos", category="Food", time="2026-12-01 00:00", total=120, my_share=70,
+                     payments=[GPayment(source="Kotak", amount=120)], owed_by=[GOwed(person="Someone", amount=50)]),
+        ],
+    )
+    resp = client.post("/api/log/propose", json={"text": "groceries 485 (280 my share), momos 120 (70 my share)"})
+    assert resp.status_code == 200, resp.get_json()
+    groceries, momos = resp.get_json()["expenses"]
+    assert groceries["total_paise"] == 48500
+    assert groceries["my_share_paise"] == 28000
+    assert groceries["dues"] == [{"person_name": "", "amount_paise": 20500}]
+    assert groceries["issues"] == ["You said ₹280 was yours. Who owes you the other ₹205?"]
+    assert momos["my_share_paise"] == 7000
+    assert momos["dues"] == [{"person_name": "", "amount_paise": 5000}]  # not a person called "Someone"
+
+    # Saving it as it is fails: an unnamed due has to be answered first.
+    payments = [{"account_id": p["account_id"], "amount_paise": p["amount_paise"]} for p in groceries["payments"]]
+    entry = {"occurred_at": groceries["occurred_at"], "description": "Groceries",
+             "category_id": groceries["category_id"], "payments": payments}
+    unanswered = client.post("/api/log/commit", json={"expenses": [{**entry, "dues": groceries["dues"]}]})
+    assert unanswered.status_code == 422
+    assert "person_name" in str(unanswered.get_json())
+    answered = client.post("/api/log/commit", json={"expenses": [{**entry, "dues": [{"person_name": "Mom", "amount_paise": 20500}]}]})
+    assert answered.status_code in (200, 201), answered.get_json()

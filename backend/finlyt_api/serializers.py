@@ -22,7 +22,7 @@ def account_json(a: Account) -> dict[str, Any]:
 
 
 def category_json(c: Category) -> dict[str, Any]:
-    return {"id": c.id, "name": c.name, "emoji": c.emoji, "color": c.color}
+    return {"id": c.id, "name": c.name, "emoji": c.emoji, "color": c.color, "hidden": not c.is_active}
 
 
 def due_json(d: Due) -> dict[str, Any]:

@@ -1,10 +1,12 @@
 // One category in one month, opened by tapping it in the month report's "Where it went": the
-// total, how many entries, and each entry by day (tap one to open it).
+// total, how many entries, and each entry by day (tap one to open it). The pencil renames or
+// hides the category (categories.tsx).
 import { router, Stack, useLocalSearchParams } from "expo-router";
+import { Pencil } from "lucide-react-native";
 import { ActivityIndicator, SectionList, View } from "react-native";
 
 import { ExpenseRow } from "@/components/expense-row";
-import { SectionLabel, Txt } from "@/components/ui";
+import { IconButton, SectionLabel, Txt } from "@/components/ui";
 import { dayHeading, isoDate } from "@/lib/dates";
 import { formatPaise } from "@/lib/money";
 import { useExpenses, useMeta } from "@/lib/queries";
@@ -36,7 +38,20 @@ export default function CategoryMonth() {
 
   return (
     <View className="flex-1 bg-bg">
-      <Stack.Screen options={{ title: name ?? "Category" }} />
+      <Stack.Screen
+        options={{
+          // The name it has now, if it was renamed since the report was opened.
+          title: categories.get(Number(category_id))?.name ?? name ?? "Category",
+          headerRight: () => (
+            <IconButton
+              icon={Pencil}
+              label="Change this category"
+              tone="muted"
+              onPress={() => router.push({ pathname: "/categories", params: { edit: String(category_id) } })}
+            />
+          ),
+        }}
+      />
       {list.isPending ? (
         <View className="mt-16 items-center">
           <ActivityIndicator color={colors.muted} />

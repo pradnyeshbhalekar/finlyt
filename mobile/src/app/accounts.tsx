@@ -1,7 +1,9 @@
 // Your accounts: the ways you pay. Everyone starts with Bank and Cash, and which bank doesn't
 // matter much; you can still rename, add, pick the usual one (used when you don't say how you
-// paid) and delete. People who joined before 2026-11-14 got Kotak and DNS Bank; a card offers to
-// fold every bank account into one "Bank". From Settings → Logging.
+// paid), switch one between bank and cash, and delete. Bank or cash only steers what comes next
+// ("cash" in a note, bank SMS); entries keep their account. One with bank messages stays a bank.
+// People who joined before 2026-11-14 got Kotak and DNS Bank; a card offers to fold every bank
+// account into one "Bank". From Settings → Logging.
 import { Banknote, Check, Landmark, Plus } from "lucide-react-native";
 import { useState } from "react";
 import { ActivityIndicator, ScrollView, TextInput, View } from "react-native";
@@ -11,6 +13,7 @@ import { Button, Chip, Icon, Sheet, Txt } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { askSheet, confirmDelete } from "@/lib/ask-sheet";
 import { useAddAccount, useChangeAccount, useDeleteAccount, useMeta, useOneBank } from "@/lib/queries";
+import { useEditAccount } from "@/lib/edit-setup";
 import { fonts, useTheme } from "@/lib/theme";
 import type { Account } from "@/lib/types";
 
@@ -42,6 +45,7 @@ export default function Accounts() {
   const meta = useMeta();
   const add = useAddAccount();
   const change = useChangeAccount();
+  const edit = useEditAccount();
   const remove = useDeleteAccount();
   const oneBank = useOneBank();
   const accounts = meta.data?.accounts ?? [];
@@ -75,7 +79,7 @@ export default function Accounts() {
   function open(target: Account | "new") {
     setEditing(target);
     setName(target === "new" ? "" : target.name);
-    setKind("bank");
+    setKind(target === "new" ? "bank" : target.kind);
     setError(null);
   }
 
@@ -90,7 +94,7 @@ export default function Accounts() {
   }
 
   const account = editing && editing !== "new" ? editing : null;
-  const busy = add.isPending || change.isPending || remove.isPending;
+  const busy = add.isPending || change.isPending || edit.isPending || remove.isPending;
   const valid = name.trim().length > 0;
 
   if (!meta.data) {
@@ -157,25 +161,28 @@ export default function Accounts() {
         </Txt>
         {/* A new key per account, so the box starts with that account's name. */}
         <NameBox key={account?.id ?? "new"} value={name} onChange={setName} />
-        {editing === "new" ? (
-          <View className="mt-4 flex-row">
-            <Chip label="Bank, card or UPI" icon={Landmark} selected={kind === "bank"} onPress={() => setKind("bank")} />
-            <Chip label="Cash" icon={Banknote} selected={kind === "cash"} onPress={() => setKind("cash")} />
-          </View>
-        ) : null}
+        <View className="mt-4 flex-row">
+          <Chip label="Bank, card or UPI" icon={Landmark} selected={kind === "bank"} onPress={() => setKind("bank")} />
+          <Chip label="Cash" icon={Banknote} selected={kind === "cash"} onPress={() => setKind("cash")} />
+        </View>
         {error ? (
           <Txt tone="danger" className="mt-3 text-sm">
             {error}
           </Txt>
         ) : null}
         <Button
-          label={account ? "Save name" : "Add account"}
+          label={account ? "Save" : "Add account"}
           disabled={!valid || busy}
-          loading={add.isPending || (change.isPending && !change.variables?.is_primary)}
+          loading={add.isPending || edit.isPending}
           onPress={() =>
-            void run(() =>
-              account ? change.mutateAsync({ id: account.id, name: name.trim() }) : add.mutateAsync({ name: name.trim(), kind }),
-            )
+            void run(async () => {
+              if (!account) return add.mutateAsync({ name: name.trim(), kind });
+              const patch = {
+                ...(name.trim() !== account.name ? { name: name.trim() } : {}),
+                ...(kind !== account.kind ? { kind } : {}),
+              };
+              if (Object.keys(patch).length > 0) await edit.mutateAsync({ id: account.id, ...patch });
+            })
           }
           className="mt-5"
         />

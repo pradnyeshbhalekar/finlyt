@@ -96,6 +96,9 @@ def commitment_json(s: Session, user_id: int, c: Commitment, names: dict[int, st
         "category": names.get(c.category_id) if c.category_id else None,
         "total_paise": c.total_paise,
         "paid_paise": paid,
+        # Paid before Finlyt (mine to change), and what logged payments added since it started.
+        "paid_before_paise": c.paid_before_paise,
+        "paid_logged_paise": paid - c.paid_before_paise,
         "left_paise": left,
         "months_left": months_left,
         "done": left == 0 if c.total_paise else False,
@@ -324,6 +327,46 @@ def get_commitment(s: Session, user_id: int, commitment_id: int) -> Commitment:
     if c is None or c.user_id != user_id:
         raise ApiError(404, "not_found", "That commitment isn't there any more.")
     return c
+
+
+def change_commitment(s: Session, user_id: int, c: Commitment, changes: dict[str, Any]) -> None:
+    """A change by hand (What Finlyt remembers). `changes` holds only the fields sent: a null
+    category or notes clears them, a total of 0 clears the total. A new name can't be another
+    commitment's: they'd be taken for the same one (`find_commitment`)."""
+    if changes.get("title") is not None:
+        title = changes["title"].strip()[:120]
+        other = find_commitment(s, user_id, title)
+        if other is not None and other.id != c.id:
+            raise ApiError(409, "commitment_exists", f"You already have “{other.title}”.", {"id": other.id})
+        c.title = title
+    if changes.get("monthly_paise") is not None:
+        c.monthly_paise = changes["monthly_paise"]
+    if changes.get("total_paise") is not None:
+        c.total_paise = changes["total_paise"] or None
+    if changes.get("paid_before_paise") is not None:
+        c.paid_before_paise = changes["paid_before_paise"]
+    if changes.get("rules") is not None:
+        c.rules = changes["rules"]
+    if changes.get("match_words") is not None:
+        c.match_words = sorted({w.strip().lower()[:40] for w in changes["match_words"] if w.strip()})
+    if changes.get("active") is not None:
+        c.active = changes["active"]
+    if "category_id" in changes:
+        cid = changes["category_id"]
+        if cid is not None and s.scalar(select(Category.id).where(Category.id == cid, Category.user_id == user_id)) is None:
+            raise ApiError(422, "unknown_category", f"Category {cid} doesn't exist")
+        c.category_id = cid
+    if "notes" in changes:
+        c.notes = (changes["notes"] or "").strip() or None
+    s.flush()
+
+
+def change_note(s: Session, user_id: int, note_id: int, text: str) -> None:
+    text = text.strip()[:300]
+    if not text:
+        raise ApiError(422, "empty_note", "Nothing to remember")
+    get_note(s, user_id, note_id).text = text
+    s.flush()
 
 
 def get_note(s: Session, user_id: int, note_id: int) -> MoneyNote:

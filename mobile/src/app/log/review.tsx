@@ -9,6 +9,7 @@ import { Coin } from "@/components/brand";
 import { KeyboardAware } from "@/components/keyboard";
 import { categoryIcon } from "@/components/category-icon";
 import { Button, Chip, Icon, SectionLabel, Toggle, Txt } from "@/components/ui";
+import { WhenSheet } from "@/components/when-sheet";
 import { dayLabel, isoDate, timeLabel } from "@/lib/dates";
 import { isUndoable, savedMessage } from "@/lib/log";
 import { logDraft, useLogDraft } from "@/lib/log-draft";
@@ -73,7 +74,7 @@ export default function Review() {
   }
   const { proposal, input } = pending;
   const accounts = meta.data?.accounts ?? [];
-  const categories = meta.data?.categories ?? [];
+  const categories = (meta.data?.categories ?? []).filter((c) => !c.hidden);
   const txns = new Map(proposal.txns.map((t) => [t.id, t]));
 
   function update(i: number, change: Partial<EditExpense>) {
@@ -118,6 +119,9 @@ export default function Review() {
       for (const d of e.dues) {
         if (!d.name.trim() && !d.amount.trim()) continue;
         const paise = parseRupees(d.amount);
+        if (!d.name.trim() && paise) {
+          return `Who owes you ${formatPaise(paise)} for “${name}”? Add their name, or remove that row if it was all yours.`;
+        }
         if (!d.name.trim() || !paise) return `Each person who owes you for “${name}” needs a name and amount.`;
         dues.push({ person_name: d.name.trim(), amount_paise: paise });
       }
@@ -241,6 +245,7 @@ function ExpenseEditor({
   onChange: (change: Partial<EditExpense>) => void;
 }) {
   const { colors } = useTheme();
+  const [pickingWhen, setPickingWhen] = useState(false);
   const total = sum(e.payments.map((p) => parseRupees(p.amount)));
   const owed = sum(e.dues.map((d) => parseRupees(d.amount)));
   const cash = accounts.find((a) => a.kind === "cash") ?? accounts[0];
@@ -270,6 +275,22 @@ function ExpenseEditor({
 
       {e.include ? (
         <>
+          {/* An entry paid by a bank payment keeps the bank's time. */}
+          {e.payments.some((p) => p.bank_txn_id) ? null : (
+            <>
+              <Pressable onPress={() => setPickingWhen(true)} hitSlop={10} className="mt-2 self-start">
+                <Txt weight="medium" tone="accent" className="text-sm">
+                  Change day or time
+                </Txt>
+              </Pressable>
+              <WhenSheet
+                visible={pickingWhen}
+                value={e.occurred_at}
+                onClose={() => setPickingWhen(false)}
+                onPick={(occurred_at) => onChange({ occurred_at })}
+              />
+            </>
+          )}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mt-4">
             {categories.map((c) => (
               <Chip
@@ -343,7 +364,7 @@ function ExpenseEditor({
           {e.dues.map((d, i) => (
             <View key={i} className="mb-2 flex-row items-center gap-2">
               <View className="flex-1">
-                <SmallInput value={d.name} onChangeText={(name) => setDue(i, { name })} placeholder="Name" />
+                <SmallInput value={d.name} onChangeText={(name) => setDue(i, { name })} placeholder="Who?" />
               </View>
               <View className="w-24">
                 <SmallInput

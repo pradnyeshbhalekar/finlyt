@@ -1,5 +1,7 @@
 // The sheet for a new goal (or changing one): what it's for, how much, and an optional month to
-// reach it by. Months are chips, so there's no date picker to fight with.
+// reach it by. Months are chips, so there's no date picker to fight with. A goal's own date that
+// isn't among them (this month, or over a year away) stays a chip, so changing the name or amount
+// never quietly drops it.
 import { useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 
@@ -37,7 +39,10 @@ export function GoalForm({
   const [name, setName] = useState(initial?.name ?? "");
   const [amount, setAmount] = useState(initial ? String(Math.round(initial.target_paise / 100)) : "");
   const [due, setDue] = useState<string | null>(initial?.due_on ?? null);
-  const months = Array.from({ length: 12 }, (_, i) => endOfMonth(i + 1));
+  const next12 = Array.from({ length: 12 }, (_, i) => endOfMonth(i + 1));
+  const own = initial?.due_on ?? null;
+  const ownDate = own && !next12.some((m) => iso(m).slice(0, 7) === own.slice(0, 7)) ? new Date(`${own}T00:00:00`) : null;
+  const months = ownDate ? [ownDate, ...next12].sort((a, b) => a.getTime() - b.getTime()) : next12;
   const rupees = parseInt(amount.replace(/\D/g, ""), 10);
   const valid = name.trim().length > 0 && rupees > 0;
 

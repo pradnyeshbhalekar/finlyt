@@ -10,11 +10,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from ..errors import ApiError
-from ..models import Account, BankTxn, Category, Due, Expense, ExpensePayment, Person, Settlement
+from ..models import Account, BankTxn, Category, Debt, Due, Expense, ExpensePayment, Person, Settlement
 from ..schemas import DueIn, ExpenseIn, ExpensePatch, PaymentIn
 from ..timeutil import ensure_aware
 
@@ -202,6 +202,13 @@ def update_expense(s: Session, user_id: int, expense: Expense, patch: ExpensePat
 def delete_expense(s: Session, expense: Expense) -> None:
     txn_ids = {p.bank_txn_id for p in expense.payments}
     txn_ids |= {st.bank_txn_id for d in expense.dues for st in d.settlements}
+    # If it was paying back money I owed, that money is owed again. (The foreign key alone would
+    # only clear expense_id and leave the debt marked as paid.)
+    s.execute(
+        update(Debt)
+        .where(Debt.user_id == expense.user_id, Debt.expense_id == expense.id)
+        .values(status="open", settled_at=None, expense_id=None)
+    )
     s.delete(expense)
     s.flush()
     sync_txn_statuses(s, txn_ids)

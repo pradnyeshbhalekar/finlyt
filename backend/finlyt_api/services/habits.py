@@ -647,6 +647,26 @@ def set_rule(
     return rule, Update("habit", _describe(rule))
 
 
+def edit_rule(s: Session, user_id: int, key: str, changes: dict[str, Any]) -> HabitRule:
+    """Rename a habit, or change the goal what it saves goes to (null: none), keeping the
+    decision as it is. Both live on the decision, so a habit I haven't decided about yet has
+    nowhere to keep them: that's a 404 the app doesn't offer."""
+    rule = s.scalar(select(HabitRule).where(HabitRule.user_id == user_id, HabitRule.key == normalise_key(key)))
+    if rule is None:
+        raise ApiError(404, "not_decided", "Decide about this habit first, then you can rename it.")
+    if changes.get("label") is not None and changes["label"].strip():
+        rule.label = changes["label"].strip()[:60]
+    if "goal_id" in changes:
+        goal_id = changes["goal_id"]
+        if goal_id is not None:
+            g = s.get(Goal, goal_id)
+            if g is None or g.user_id != user_id:
+                raise ApiError(404, "not_found", "That goal isn't there any more.")
+        rule.goal_id = goal_id
+    s.flush()
+    return rule
+
+
 def forget_rule(s: Session, user_id: int, key: str) -> None:
     s.execute(delete(HabitRule).where(HabitRule.user_id == user_id, HabitRule.key == normalise_key(key)))
     s.flush()

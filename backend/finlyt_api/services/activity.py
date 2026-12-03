@@ -13,6 +13,7 @@ from ..models import BankTxn, Debt, Due, Expense, Person, Settlement, SpendingPl
 from ..serializers import expense_json
 from ..counterparty import display_name
 from ..timeutil import to_ist_iso
+from .debts import debt_json
 from .expenses import expense_query
 
 
@@ -25,26 +26,38 @@ def feed(s: Session, user_id: int, *, before: datetime | None, limit: int) -> di
     for e in s.scalars(q):
         items.append((e.occurred_at, {"type": "expense", "expense": expense_json(e)}))
 
-    # One payback can settle several dues: show it once.
+    # One payback can settle several dues: show it once. Its settlement ids let it be changed or
+    # deleted as a whole (services/dues.py payback_group uses the same grouping).
     q = (
-        select(Settlement, Person.name, Expense.description)
+        select(Settlement, Person.id, Person.name, Expense.description)
         .join(Due, Settlement.due_id == Due.id)
         .join(Person, Due.person_id == Person.id)
         .join(Expense, Due.expense_id == Expense.id)
         .where(Expense.user_id == user_id)
-        .order_by(Settlement.settled_at.desc())
+        .order_by(Settlement.settled_at.desc(), Settlement.id)
         .limit(limit * 3)
     )
     if before is not None:
         q = q.where(Settlement.settled_at < before)
     grouped: dict[tuple, dict[str, Any]] = {}
-    for st, person, what in s.execute(q):
-        key = (person, st.settled_at, st.method, st.bank_txn_id)
+    for st, person_id, person, what in s.execute(q):
+        key = (person_id, st.settled_at, st.method, st.bank_txn_id)
         row = grouped.setdefault(
             key,
-            {"type": "payback", "person": person, "amount_paise": 0, "method": st.method, "for": [], "at": st.settled_at},
+            {
+                "type": "payback",
+                "person": person,
+                "person_id": person_id,
+                "amount_paise": 0,
+                "method": st.method,
+                "bank_txn_id": st.bank_txn_id,
+                "for": [],
+                "settlement_ids": [],
+                "at": st.settled_at,
+            },
         )
         row["amount_paise"] += st.amount_paise
+        row["settlement_ids"].append(st.id)
         if what not in row["for"]:
             row["for"].append(what)
     for row in grouped.values():
@@ -60,21 +73,9 @@ def feed(s: Session, user_id: int, *, before: datetime | None, limit: int) -> di
     if before is not None:
         q = q.where(Debt.occurred_at < before)
     for d in s.scalars(q):
-        items.append(
-            (
-                d.occurred_at,
-                {
-                    "type": "debt",
-                    "id": d.id,
-                    "person": d.person.name,
-                    "amount_paise": d.amount_paise,
-                    "description": d.description,
-                    "category_id": d.category_id,
-                    "status": d.status,
-                    "settled_at": to_ist_iso(d.settled_at),
-                },
-            )
-        )
+        row = debt_json(d)
+        del row["at"]  # added for every item below
+        items.append((d.occurred_at, row))
 
     q = (
         select(BankTxn)

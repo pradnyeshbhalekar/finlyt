@@ -4,7 +4,7 @@ how much is saved, what's left, and how much a month it takes to get there by it
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from ..errors import ApiError
 from ..models import Goal, GoalDeposit
 from ..money import rupees
-from ..timeutil import ist_day_bounds, to_ist_iso, today_ist
+from ..timeutil import ensure_aware, ist_day_bounds, now_utc, to_ist_iso, today_ist
 
 
 def months_until(today: date, due: date) -> int:
@@ -57,7 +57,8 @@ def goal_json(s: Session, g: Goal, *, deposits: bool = False) -> dict[str, Any]:
     if deposits:
         out["deposits"] = [
             {"id": d.id, "amount_paise": d.amount_paise, "note": d.note, "created_at": to_ist_iso(d.created_at)}
-            for d in reversed(g.deposits)
+            # Newest first by when it happened, which can be changed after saving.
+            for d in sorted(g.deposits, key=lambda d: (d.created_at, d.id), reverse=True)
         ]
     return out
 
@@ -92,6 +93,48 @@ def add_deposit(s: Session, g: Goal, amount_paise: int, note: str | None) -> Goa
     g.deposits.append(d)
     s.flush()
     return d
+
+
+def get_deposit(g: Goal, deposit_id: int) -> GoalDeposit:
+    d = next((d for d in g.deposits if d.id == deposit_id), None)
+    if d is None:
+        raise ApiError(404, "not_found", "That money in or out isn't there any more.")
+    return d
+
+
+def _saved_without(g: Goal, d: GoalDeposit) -> int:
+    return sum(other.amount_paise for other in g.deposits if other.id != d.id)
+
+
+def change_deposit(s: Session, g: Goal, d: GoalDeposit, patch) -> GoalDeposit:
+    """A different amount, note or time for money put in or taken out. What's saved can't go below
+    nothing, the same rule as adding one."""
+    fields = patch.model_fields_set
+    if patch.amount_paise is not None:
+        others = _saved_without(g, d)
+        if others + patch.amount_paise < 0:
+            raise ApiError(422, "not_enough", f"Only {rupees(max(others, 0))} would be saved towards {g.name}")
+        d.amount_paise = patch.amount_paise
+    if "note" in fields:
+        d.note = (patch.note or "").strip()[:120] or None
+    if patch.created_at is not None:
+        when = ensure_aware(patch.created_at)
+        if when > now_utc() + timedelta(minutes=5):
+            raise ApiError(422, "future", "That's later than now")
+        d.created_at = when
+    s.flush()
+    return d
+
+
+def delete_deposit(s: Session, g: Goal, d: GoalDeposit) -> None:
+    if d.amount_paise > 0 and _saved_without(g, d) < 0:
+        raise ApiError(
+            409,
+            "not_enough",
+            f"More was taken out of {g.name} than would be left. Change or delete what you took out first.",
+        )
+    g.deposits.remove(d)
+    s.flush()
 
 
 def context_lines(s: Session, user_id: int) -> list[str]:

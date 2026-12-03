@@ -1,4 +1,5 @@
-"""Your accounts: the ways you pay (a bank, a card, cash). Add, rename, pick the usual one, delete.
+"""Your accounts: the ways you pay (a bank, a card, cash). Add, rename, pick the usual one, change
+whether it's a bank account or cash, delete.
 
 A new user starts with "Bank" and "Cash" (defaults.py). The usual one (`is_primary`) is what an
 entry is saved to when you don't say how you paid. An account with entries can't be deleted,
@@ -7,6 +8,11 @@ only renamed, so old entries always keep their account.
 People who joined before 2026-11-14 got the first user's own banks (Kotak, DNS Bank). The bank's
 name doesn't matter to anyone, so `POST /accounts/one-bank` folds every bank account into one
 called "Bank", entries and all. Cash stays separate.
+
+The kind only steers what happens next: "cash" in a note goes to the first cash account, bank SMS
+are matched to bank accounts, and one-bank folds bank accounts. Entries keep their account either
+way. A bank account with bank messages (SMS) saved to it can't become cash, since those messages
+would then sit on a cash account that one-bank and SMS matching skip.
 """
 
 from __future__ import annotations
@@ -18,7 +24,8 @@ from ..auth import current_user
 from ..db import get_session
 from ..errors import ApiError
 from ..models import Account, BankTxn, ExpensePayment, SmsMessage
-from ..schemas import AccountIn, AccountPatch
+from ..schemas import AccountIn
+from ..schemas_setup import AccountEdit
 from ..serializers import account_json
 from ..validation import parse_body
 
@@ -86,13 +93,24 @@ def add_account():
 
 @bp.patch("/accounts/<int:account_id>")
 def change_account(account_id: int):
-    data = parse_body(AccountPatch)
+    data = parse_body(AccountEdit)
     user = current_user()
     s = get_session()
     account = _get(s, user.id, account_id)
     if data.name is not None and data.name != account.name:
         _check_name(s, user.id, data.name, except_id=account.id)
         account.name = data.name
+    if data.kind is not None and data.kind != account.kind:
+        if data.kind == "cash":
+            texts = s.scalar(select(func.count()).select_from(BankTxn).where(BankTxn.account_id == account.id))
+            if texts:
+                raise ApiError(
+                    409,
+                    "has_bank_messages",
+                    f"{account.name} has bank messages saved to it, so it stays a bank account.",
+                )
+            account.bank_code, account.last4 = None, None  # which bank's SMS: nothing, for cash
+        account.kind = data.kind
     if data.is_primary:
         _make_primary(s, user.id, account)
     s.commit()

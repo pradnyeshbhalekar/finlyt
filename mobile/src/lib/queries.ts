@@ -109,8 +109,9 @@ export function useUpdateExpense() {
       occurred_at?: string;
       description?: string;
       category_id?: number | null;
-      payments?: { account_id: number; amount_paise: number }[];
+      payments?: { account_id: number; amount_paise: number; bank_txn_id?: number | null }[];
       dues?: { person_name: string; amount_paise: number }[];
+      note_raw?: string | null;
     }) =>
       api<Expense>(`/api/expenses/${id}`, { method: "PATCH", body: patch }),
     onSuccess: refresh,

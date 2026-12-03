@@ -18,7 +18,9 @@ import {
   PiggyBank,
   Repeat,
   Sparkles,
+  Tag,
   Target,
+  Users,
 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
@@ -146,6 +148,18 @@ export default function Settings() {
           title="Your accounts"
           subtitle={(meta.data?.accounts ?? []).map((a) => a.name).join(", ") || "The ways you pay"}
           onPress={() => router.push("/accounts")}
+        />
+        <GroupItem
+          icon={Users}
+          title="People"
+          subtitle="Rename, merge, or forget a UPI ID"
+          onPress={() => router.push("/people")}
+        />
+        <GroupItem
+          icon={Tag}
+          title="Categories"
+          subtitle="Add, rename, hide or reorder"
+          onPress={() => router.push("/categories")}
         />
         <GroupItem
           icon={Repeat}

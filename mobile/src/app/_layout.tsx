@@ -167,6 +167,8 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="saving" options={{ ...header, title: "Saving plan" }} />
         <Stack.Screen name="settings" options={{ ...header, title: "Settings" }} />
         <Stack.Screen name="accounts" options={{ ...header, title: "Your accounts" }} />
+        <Stack.Screen name="people" options={{ ...header, title: "People" }} />
+        <Stack.Screen name="categories" options={{ ...header, title: "Categories" }} />
         <Stack.Screen
           name="expense/[id]"
           options={{

@@ -1,17 +1,19 @@
 // One small habit in a sheet: how often and what it adds up to in a year, what a limit would
 // save, and what you decide about it: a limit, it's fine, or it's a need. Food delivery asks how
-// you use it first: as meals it gets a weekly budget, as treats a limit like any habit.
+// you use it first: as meals it gets a weekly budget, as treats a limit like any habit. Once
+// decided, its name and the goal what it saves goes to can be changed.
 import { Bike, Candy, Cigarette, Coffee, Cookie, CupSoda, IceCreamCone, Leaf, Repeat, Wine } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
+import { useEditHabit } from "@/lib/edit-plan";
 import { countNote, limitChoices, ruleNote, weekNote, yearlySaving } from "@/lib/habits";
 import { formatPaise } from "@/lib/money";
 import { useDecideHabit, useForgetHabit, useGoalDeposit, useGoals } from "@/lib/queries";
 import type { Habit, HabitDecision } from "@/lib/types";
 
 import { AmountStepper, CountStepper } from "./steppers";
-import { Button, Icon, Sheet, Txt, type IconType } from "./ui";
+import { Button, Chip, Field, Icon, Sheet, Txt, type IconType } from "./ui";
 
 const ICONS: Record<string, IconType> = {
   cigarettes: Cigarette,
@@ -71,8 +73,16 @@ function HabitBody({ h, onClose }: { h: Habit; onClose: () => void }) {
   const forget = useForgetHabit();
   const deposit = useGoalDeposit();
   const goals = useGoals();
-  const goal = (goals.data?.items ?? []).find((g) => !g.archived && !g.done);
+  const edit = useEditHabit();
   const rule = h.rule;
+  const open = (goals.data?.items ?? []).filter((g) => !g.archived && !g.done);
+  // What it saves goes to the goal I linked; with none linked, the only goal I have. With several,
+  // which one is mine to say (below), not Finlyt's to pick.
+  const linked = (goals.data?.items ?? []).find((g) => g.id === rule?.goal_id && !g.archived);
+  const goal = linked ?? (open.length === 1 ? open[0] : undefined);
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState(h.label);
+  const [goalId, setGoalId] = useState<number | null>(rule?.goal_id ?? null);
   // Food delivery as meals (or both) has a weekly budget; as treats, a limit like any habit.
   const usesBudget = h.kind === "delivery" && rule?.times_per_week == null;
   const [perWeek, setPerWeek] = useState(rule?.times_per_week ?? Math.max(0, Math.min(3, Math.floor(h.per_week / 2))));
@@ -95,6 +105,20 @@ function HabitBody({ h, onClose }: { h: Habit; onClose: () => void }) {
     try {
       await deposit.mutateAsync({ id: goal.id, amount_paise: amount, note: `Less ${h.label.toLowerCase()}` });
       setPut(true);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function saveName() {
+    setError(null);
+    try {
+      await edit.mutateAsync({
+        key: h.key,
+        ...(name.trim() && name.trim() !== h.label ? { label: name.trim() } : {}),
+        ...(goalId !== (rule?.goal_id ?? null) ? { goal_id: goalId } : {}),
+      });
+      setNaming(false);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -157,8 +181,49 @@ function HabitBody({ h, onClose }: { h: Habit; onClose: () => void }) {
               onPress={() => void putInGoal(h.saved_last_week_paise ?? 0)}
               className="mt-3"
             />
+          ) : !goal && open.length > 1 && h.saved_last_week_paise ? (
+            <Button label="Which goal should it go to?" variant="secondary" onPress={() => setNaming(true)} className="mt-3" />
           ) : null}
         </View>
+      ) : null}
+
+      {rule ? (
+        naming ? (
+          <View className="mt-4 rounded-2xl border border-line px-4 pb-2 pt-3">
+            <Field label="Name" value={name} onChangeText={setName} maxLength={60} className="mb-2" />
+            {open.length || goalId != null ? (
+              <>
+                <Txt weight="medium" tone="muted" className="mb-2 text-sm">
+                  What it saves goes to
+                </Txt>
+                <View className="flex-row flex-wrap">
+                  {(goals.data?.items ?? [])
+                    .filter((g) => !g.archived && (!g.done || g.id === goalId))
+                    .map((g) => (
+                      <Chip key={g.id} label={g.name} selected={goalId === g.id} onPress={() => setGoalId(g.id)} />
+                    ))}
+                  <Chip label="No goal" selected={goalId === null} onPress={() => setGoalId(null)} />
+                </View>
+              </>
+            ) : null}
+            <View className="mt-1 flex-row gap-3">
+              <Button label="Cancel" variant="ghost" onPress={() => setNaming(false)} className="flex-1" />
+              <Button
+                label="Save"
+                onPress={() => void saveName()}
+                loading={edit.isPending}
+                disabled={!name.trim() || (name.trim() === h.label && goalId === (rule.goal_id ?? null))}
+                className="flex-1"
+              />
+            </View>
+          </View>
+        ) : (
+          <Pressable onPress={() => setNaming(true)} hitSlop={6} accessibilityRole="button" className="mt-3 self-start">
+            <Txt weight="medium" tone="accent" className="text-sm">
+              {linked ? `Saving goes to ${linked.name} · change the name or goal` : "Change the name or goal"}
+            </Txt>
+          </Pressable>
+        )
       ) : null}
 
       {h.kind === "delivery" && h.needs_answer ? (

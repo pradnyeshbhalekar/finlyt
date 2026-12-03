@@ -397,6 +397,10 @@ def status(s: Session, user_id: int, today: date) -> dict[str, Any]:
         "buffer_paise": n.buffer,
         "available_paise": n.available(),
         "suggested_daily_limit_paise": n.suggested_daily_limit(),
+        # For changing the plan by hand: whether the limits fit, and this month's spending by
+        # category (trips left out), so the app can redo the sums as a planned item changes.
+        "fit": fit_json(n, plan),
+        "spent_by_category": {str(cid): paise for cid, paise in n.spent_by_category.items()},
         "check_in_weekday": n.weekday,
         # Time to talk: no plan yet, a new month without a budget, or a check-in day not yet planned.
         "check_in_due": plan is None
@@ -645,29 +649,14 @@ def _add_commitments(
 
 def commit_plan(s: Session, user_id: int, today: date, data) -> None:
     first = month_start(today)
-    budget = s.scalar(select(Budget).where(Budget.user_id == user_id, Budget.month == first))
-    if budget is None:
-        budget = Budget(user_id=user_id, month=first, amount_paise=data.monthly_budget_paise)
-        s.add(budget)
-    else:
-        budget.amount_paise = data.monthly_budget_paise
-
-    plan = s.scalar(select(SpendingPlan).where(SpendingPlan.user_id == user_id, SpendingPlan.starts_on == today))
-    if plan is None:
-        plan = SpendingPlan(user_id=user_id, starts_on=today, daily_limit_paise=data.daily_limit_paise)
-        s.add(plan)
-    plan.daily_limit_paise = data.daily_limit_paise
-    plan.big_day_limit_paise = data.big_day_limit_paise if data.big_days_per_week else None
-    plan.big_days_per_week = data.big_days_per_week if data.big_day_limit_paise else 0
+    set_budget(s, user_id, today, data.monthly_budget_paise)
+    plan = set_limits(s, user_id, today, data.daily_limit_paise, data.big_day_limit_paise, data.big_days_per_week)
     plan.notes = data.notes
 
     owned = set(s.scalars(select(Category.id).where(Category.user_id == user_id)))
     s.execute(delete(PlannedItem).where(PlannedItem.user_id == user_id, PlannedItem.month == first))
     for item in data.planned_items:
-        if item.category_id is not None and item.category_id not in owned:
-            raise ApiError(422, "unknown_category", f"Category {item.category_id} doesn't exist")
-        if item.due_on is not None and month_start(item.due_on) != first:
-            raise ApiError(422, "bad_date", f"{item.description} isn't dated this month")
+        _check_item(owned, first, item.description, item.due_on, item.category_id)
         s.add(
             PlannedItem(
                 user_id=user_id,
@@ -679,6 +668,100 @@ def commit_plan(s: Session, user_id: int, today: date, data) -> None:
             )
         )
     s.flush()
+
+
+# ── Changes by hand (the Plan tab), outside a check-in ───────────────────────
+# Each changes only the number it's given. Whether the plan still fits is in `status` (`fit`), for
+# the app to show; nothing else is moved to make it fit, since that's mine to decide.
+
+
+def set_budget(s: Session, user_id: int, today: date, amount_paise: int) -> Budget:
+    """This month's budget, made or changed."""
+    first = month_start(today)
+    budget = s.scalar(select(Budget).where(Budget.user_id == user_id, Budget.month == first))
+    if budget is None:
+        budget = Budget(user_id=user_id, month=first, amount_paise=amount_paise)
+        s.add(budget)
+    budget.amount_paise = amount_paise
+    s.flush()
+    return budget
+
+
+def set_limits(s: Session, user_id: int, today: date, daily: int, big: int | None, big_days: int) -> SpendingPlan:
+    """Limits from today on. Days before today keep the limits they had (their buffer is already
+    counted), so a change is a plan that starts today, or today's plan changed."""
+    plan = s.scalar(select(SpendingPlan).where(SpendingPlan.user_id == user_id, SpendingPlan.starts_on == today))
+    if plan is None:
+        plan = SpendingPlan(user_id=user_id, starts_on=today, daily_limit_paise=daily)
+        s.add(plan)
+    plan.daily_limit_paise = daily
+    plan.big_day_limit_paise = big if big_days else None
+    plan.big_days_per_week = big_days if big else 0
+    s.flush()
+    return plan
+
+
+def _check_item(owned: set[int], first: date, description: str, due_on: date | None, category_id: int | None) -> None:
+    if category_id is not None and category_id not in owned:
+        raise ApiError(422, "unknown_category", f"Category {category_id} doesn't exist")
+    if due_on is not None and month_start(due_on) != first:
+        raise ApiError(422, "bad_date", f"{description} isn't dated this month")
+
+
+def _owned_categories(s: Session, user_id: int) -> set[int]:
+    return set(s.scalars(select(Category.id).where(Category.user_id == user_id)))
+
+
+def add_item(
+    s: Session, user_id: int, today: date, *, description: str, amount_paise: int, due_on: date | None, category_id: int | None
+) -> PlannedItem:
+    """Something set aside this month."""
+    first = month_start(today)
+    description = description.strip()[:200]
+    _check_item(_owned_categories(s, user_id), first, description, due_on, category_id)
+    item = PlannedItem(
+        user_id=user_id, month=first, due_on=due_on, description=description, amount_paise=amount_paise, category_id=category_id
+    )
+    s.add(item)
+    s.flush()
+    return item
+
+
+def get_item(s: Session, user_id: int, today: date, item_id: int) -> PlannedItem:
+    """One of this month's planned items. An earlier month's is history: its days are gone."""
+    item = s.get(PlannedItem, item_id)
+    if item is None or item.user_id != user_id:
+        raise ApiError(404, "not_found", "That isn't set aside any more.")
+    if item.month != month_start(today):
+        raise ApiError(409, "past_month", "That was set aside for another month, which can't be changed now.")
+    return item
+
+
+def change_item(s: Session, user_id: int, today: date, item: PlannedItem, changes: dict[str, Any]) -> PlannedItem:
+    """`changes` holds only the fields sent; a null day or category clears it."""
+    description = (changes.get("description") or item.description).strip()[:200]
+    due_on = changes.get("due_on", item.due_on)
+    category_id = changes.get("category_id", item.category_id)
+    # Checked before anything is set: the check's query would flush a bad category first.
+    _check_item(_owned_categories(s, user_id), item.month, description, due_on, category_id)
+    item.description, item.due_on, item.category_id = description, due_on, category_id
+    if changes.get("amount_paise") is not None:
+        item.amount_paise = changes["amount_paise"]
+    s.flush()
+    return item
+
+
+def fit_json(n: MonthNumbers, plan: SpendingPlan | None) -> dict[str, Any] | None:
+    """Whether the limits fit what the budget leaves, counted from the start of today to the month's
+    end (today's everyday spending is added back, since today's whole limit is in the projection).
+    None without a budget or limits. Negative `spare_paise`: the limits need that much more."""
+    available = n.available()
+    if available is None or plan is None:
+        return None
+    room = available + n.flexible_by_day.get(n.today, 0)
+    big_days = plan.big_days_per_week if has_big_days(plan) else 0
+    projected = projected_paise(plan.daily_limit_paise, plan.big_day_limit_paise, big_days, n.days_left)
+    return {"room_paise": room, "projected_paise": projected, "spare_paise": room - projected}
 
 
 def set_check_in_weekday(s: Session, user_id: int, weekday: int) -> None:

@@ -1,23 +1,26 @@
 """Money I owe others.
 
 A debt (they paid for me) is recorded but isn't spending yet. Paying it back creates an expense
-linked to the payment, so the money is counted once, when it leaves my account.
+linked to the payment, so the money is counted once, when it leaves my account. Deleting that
+expense makes the money owed again (`expenses.delete_expense`).
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..errors import ApiError
 from ..models import Account, BankTxn, Debt, Expense, Person
 from ..money import rupees
 from ..schemas import DebtIn, ExpenseIn, PaymentIn, RepayIn
-from ..timeutil import ensure_aware, now_utc
+from ..schemas_money import DebtPatch
+from ..timeutil import ensure_aware, now_utc, to_ist_iso
 from .dues import outstanding
-from .expenses import create_expense
+from .expenses import _check_category, create_expense
 from .people import find_or_create_person, learn_alias
 
 
@@ -150,3 +153,77 @@ def balances(s: Session, user_id: int) -> dict:
         row["items"].append({"debt_id": debt.id, "description": debt.description, "amount_paise": debt.amount_paise})
     order = lambda rows: sorted(rows.values(), key=lambda r: -r["amount_paise"])  # noqa: E731
     return {"owed_to_me": order(owed_to_me), "i_owe": order(i_owe)}
+
+
+# ── Changing money I owe after it's saved ────────────────────────────────────
+
+
+def debt_json(d: Debt) -> dict[str, Any]:
+    """One debt in History's shape (`at` is when they paid for me)."""
+    return {
+        "type": "debt",
+        "id": d.id,
+        "person": d.person.name,
+        "person_id": d.person_id,
+        "amount_paise": d.amount_paise,
+        "description": d.description,
+        "category_id": d.category_id,
+        "status": d.status,
+        "settled_at": to_ist_iso(d.settled_at),
+        # The expense that paid it back, while it's settled.
+        "expense_id": d.expense_id,
+        "at": to_ist_iso(d.occurred_at),
+    }
+
+
+def get_debt(s: Session, user_id: int, debt_id: int) -> Debt:
+    debt = s.scalar(
+        select(Debt).where(Debt.id == debt_id, Debt.user_id == user_id).options(selectinload(Debt.person))
+    )
+    if debt is None:
+        raise ApiError(404, "not_found", "That isn't there any more")
+    return debt
+
+
+def update_debt(s: Session, user_id: int, debt: Debt, patch: DebtPatch) -> Debt:
+    """Only the fields sent change. Once it's paid back, who and how much stay as they are: the
+    repayment expense was made for exactly that, so changing them would leave the two disagreeing."""
+    fields = patch.model_fields_set
+    if debt.status == "settled":
+        new_person = (patch.person_id is not None and patch.person_id != debt.person_id) or (
+            patch.person_name is not None and " ".join(patch.person_name.split()).lower() != debt.person.name.lower()
+        )
+        new_amount = patch.amount_paise is not None and patch.amount_paise != debt.amount_paise
+        if new_person or new_amount:
+            raise ApiError(
+                409,
+                "debt_settled",
+                f"You've paid {debt.person.name} back for this, so who and how much stay as they are. "
+                "To change them, delete the repayment entry first; then it's owed again.",
+            )
+    if patch.person_id is not None:
+        person = s.scalar(select(Person).where(Person.id == patch.person_id, Person.user_id == user_id))
+        if person is None:
+            raise ApiError(422, "unknown_person", f"Person {patch.person_id} doesn't exist")
+        debt.person = person
+    elif patch.person_name is not None:
+        debt.person = find_or_create_person(s, user_id, patch.person_name)
+    if patch.amount_paise is not None:
+        debt.amount_paise = patch.amount_paise
+    if patch.description is not None:
+        debt.description = patch.description
+    if "category_id" in fields:
+        _check_category(s, user_id, patch.category_id)
+        debt.category_id = patch.category_id
+    if patch.occurred_at is not None:
+        debt.occurred_at = ensure_aware(patch.occurred_at)
+    if "note_raw" in fields:
+        debt.note_raw = patch.note_raw
+    s.flush()
+    return debt
+
+
+def delete_debt(s: Session, debt: Debt) -> None:
+    """Forget it. If it was paid back, that repayment stays: the money did leave the account."""
+    s.delete(debt)
+    s.flush()

@@ -9,9 +9,9 @@ import Animated, { FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CategoryBadge } from "@/components/category-icon";
-import { DayChips } from "@/components/day-picker";
 import { Divider, Icon, IconButton, Row, SectionLabel, Txt } from "@/components/ui";
-import { isoDate, moveToDay, timeLabel } from "@/lib/dates";
+import { WhenSheet } from "@/components/when-sheet";
+import { timeLabel } from "@/lib/dates";
 import { formatPaise } from "@/lib/money";
 import { useDeleteExpense, useExpense, useMeta, useUpdateExpense } from "@/lib/queries";
 import { useTheme } from "@/lib/theme";
@@ -111,25 +111,22 @@ export default function ExpenseDetail() {
             {split ? `Your share of ${formatPaise(entry.total_paise)} · ` : ""}
             {day}, {timeLabel(entry.occurred_at)}
           </Txt>
-          {/* Logged on the wrong day (forgot yesterday's)? Move it. Entries linked to a bank payment keep the bank's date. */}
+          {/* Logged on the wrong day or at the wrong time? Fix it: any day, any time up to now. Entries
+              linked to a bank payment keep the bank's date and time. */}
           {!entry.payments.some((p) => p.bank_txn_id) ? (
-            changingDay ? (
-              <View className="mt-3">
-                <DayChips
-                  value={isoDate(when)}
-                  onPick={(pick) => {
-                    setChangingDay(false);
-                    update.mutate({ id: entry.id, occurred_at: moveToDay(entry.occurred_at, pick) });
-                  }}
-                />
-              </View>
-            ) : (
+            <>
               <Pressable onPress={() => setChangingDay(true)} hitSlop={14} className="mt-2 self-start">
                 <Txt weight="medium" tone="accent" className="text-sm">
-                  {update.isPending ? "Moving…" : "Change date"}
+                  {update.isPending ? "Moving…" : "Change date or time"}
                 </Txt>
               </Pressable>
-            )
+              <WhenSheet
+                visible={changingDay}
+                value={entry.occurred_at}
+                onClose={() => setChangingDay(false)}
+                onPick={(iso) => update.mutate({ id: entry.id, occurred_at: iso })}
+              />
+            </>
           ) : null}
         </Animated.View>
 

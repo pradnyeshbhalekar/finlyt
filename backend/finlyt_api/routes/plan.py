@@ -8,7 +8,8 @@ from ..auth import current_user
 from ..db import get_session
 from ..errors import ApiError
 from ..gemini import get_planner, tidy_reply
-from ..schemas import CheckInIn, PlanChatIn, PlanIn
+from ..schemas import CheckInIn, PlanChatIn, PlanIn, PlannedItemIn
+from ..schemas_plan import BudgetIn, LimitsIn, PlannedItemPatch
 from ..services import habits, memory, planning
 from ..timeutil import today_ist
 from ..validation import parse_body
@@ -142,3 +143,76 @@ def save_plan():
     planning.commit_plan(s, user_id, today, data)
     s.commit()
     return planning.status(s, user_id, today), 201
+
+
+# ── Changing the plan by hand (the Plan tab) ─────────────────────────────────
+# The check-in chat is the guided way; these change one thing at a time. Each answers with the
+# status, whose `fit` says whether the limits still fit: nothing else is moved to make them.
+
+
+def _changed(s, user_id: int, today, created: bool = False):
+    s.commit()
+    status = planning.status(s, user_id, today)
+    return (status, 201) if created else status
+
+
+@bp.put("/plan/budget")
+def set_budget():
+    """This month's budget."""
+    data = parse_body(BudgetIn)
+    s = get_session()
+    user_id = current_user().id
+    today = today_ist()
+    planning.set_budget(s, user_id, today, data.monthly_budget_paise)
+    return _changed(s, user_id, today)
+
+
+@bp.put("/plan/limits")
+def set_limits():
+    """The usual day's limit and the bigger days, from today. Earlier days keep theirs."""
+    data = parse_body(LimitsIn)
+    s = get_session()
+    user_id = current_user().id
+    today = today_ist()
+    planning.set_limits(s, user_id, today, data.daily_limit_paise, data.big_day_limit_paise, data.big_days_per_week)
+    return _changed(s, user_id, today)
+
+
+@bp.post("/plan/items")
+def add_item():
+    """Set something aside this month."""
+    data = parse_body(PlannedItemIn)
+    s = get_session()
+    user_id = current_user().id
+    today = today_ist()
+    planning.add_item(
+        s,
+        user_id,
+        today,
+        description=data.description,
+        amount_paise=data.amount_paise,
+        due_on=data.due_on,
+        category_id=data.category_id,
+    )
+    return _changed(s, user_id, today, created=True)
+
+
+@bp.patch("/plan/items/<int:item_id>")
+def change_item(item_id: int):
+    """Only the fields sent change; a null `due_on` or `category_id` clears it."""
+    data = parse_body(PlannedItemPatch)
+    s = get_session()
+    user_id = current_user().id
+    today = today_ist()
+    item = planning.get_item(s, user_id, today, item_id)
+    planning.change_item(s, user_id, today, item, {f: getattr(data, f) for f in data.model_fields_set})
+    return _changed(s, user_id, today)
+
+
+@bp.delete("/plan/items/<int:item_id>")
+def delete_item(item_id: int):
+    s = get_session()
+    user_id = current_user().id
+    today = today_ist()
+    s.delete(planning.get_item(s, user_id, today, item_id))
+    return _changed(s, user_id, today)

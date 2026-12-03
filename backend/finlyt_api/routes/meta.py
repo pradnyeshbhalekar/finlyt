@@ -23,9 +23,11 @@ def meta():
         .order_by(Account.sort_order, Account.id)
     ).all()
     categories = s.scalars(
+        # Hidden ones too (flagged), so entries in a hidden category keep their name and icon;
+        # the app leaves them out of its pickers.
         select(Category)
-        .where(Category.user_id == user.id, Category.is_active)
-        .order_by(Category.sort_order, Category.id)
+        .where(Category.user_id == user.id)
+        .order_by(Category.is_active.desc(), Category.sort_order, Category.id)
     ).all()
     people = s.scalars(
         select(Person).where(Person.user_id == user.id).order_by(func.lower(Person.name))

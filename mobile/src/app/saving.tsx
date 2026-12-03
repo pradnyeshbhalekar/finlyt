@@ -8,9 +8,12 @@ import { ActivityIndicator, ScrollView, TextInput, View } from "react-native";
 
 import { Coin } from "@/components/brand";
 import { Group, GroupItem, GroupLabel } from "@/components/group";
-import { Button, Sheet, Txt } from "@/components/ui";
+import { IncomeSheet } from "@/components/income-sheet";
+import { BudgetSheet } from "@/components/plan-edit";
+import { Button, Field, Sheet, Txt } from "@/components/ui";
+import { useSaveIncome, type EditablePlanStatus } from "@/lib/edit-plan";
 import { formatPaise } from "@/lib/money";
-import { useSavingPlan, useSetIncome, useSetSavingTarget } from "@/lib/queries";
+import { useMemory, usePlan, useSavingPlan, useSetSavingTarget } from "@/lib/queries";
 import { fonts, useTheme } from "@/lib/theme";
 
 function RupeeInput({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
@@ -32,11 +35,27 @@ function RupeeInput({ value, onChange, label }: { value: string; onChange: (v: s
   );
 }
 
-function Line({ label, value, strong = false, first = false }: { label: string; value: string; strong?: boolean; first?: boolean }) {
+function Line({
+  label,
+  value,
+  strong = false,
+  first = false,
+  note,
+  onPress,
+}: {
+  label: string;
+  value: string;
+  strong?: boolean;
+  first?: boolean;
+  note?: string;
+  onPress?: () => void;
+}) {
   return (
     <GroupItem
       first={first}
       title={label}
+      subtitle={note}
+      onPress={onPress}
       trailing={
         <Txt weight={strong ? "bold" : "semibold"} className={strong ? "text-lg" : "text-base"}>
           {value}
@@ -50,10 +69,16 @@ export default function SavingScreen() {
   const { colors } = useTheme();
   const plan = useSavingPlan();
   const setTarget = useSetSavingTarget();
-  const setIncome = useSetIncome();
+  const setIncome = useSaveIncome();
+  const memory = useMemory(); // the income's note
+  const planStatus = usePlan(); // for the budget sheet
   const [editing, setEditing] = useState(false);
+  const [editingIncome, setEditingIncome] = useState(false);
+  // The budget sheet, open with the current budget (true) or an amount to offer (paise).
+  const [editingBudget, setEditingBudget] = useState<boolean | number>(false);
   const [amount, setAmount] = useState("");
   const [income, setIncomeText] = useState("");
+  const [incomeNote, setIncomeNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const p = plan.data;
 
@@ -70,7 +95,7 @@ export default function SavingScreen() {
     if (!(rupees > 0)) return;
     setError(null);
     try {
-      await setIncome.mutateAsync(rupees * 100);
+      await setIncome.mutateAsync({ monthly_income_paise: rupees * 100, note: incomeNote.trim() || undefined });
       await plan.refetch();
     } catch (e) {
       setError((e as Error).message);
@@ -99,6 +124,13 @@ export default function SavingScreen() {
           leaves room for it. Only you see this.
         </Txt>
         <RupeeInput value={income} onChange={setIncomeText} label="Monthly take-home income" />
+        <Field
+          value={incomeNote}
+          onChangeText={setIncomeNote}
+          placeholder="A note, if you like: after tax, salary on the 1st"
+          maxLength={200}
+          className="mt-3"
+        />
         {error ? (
           <Txt tone="danger" className="mt-2 text-sm">
             {error}
@@ -116,6 +148,14 @@ export default function SavingScreen() {
   }
 
   const target = p.target_paise ?? 0;
+  const st = planStatus.data as EditablePlanStatus | undefined;
+  // The budget that would leave the target, in whole rupees. Offered only when it doesn't fit and this
+  // month's spending so far is still under it.
+  const lowered =
+    p.spending_basis === "budget" && p.fits === false && p.short_paise && p.spending_paise != null
+      ? Math.floor((p.spending_paise - p.short_paise) / 100) * 100
+      : null;
+  const fitBudget = st && lowered != null && lowered > p.month.spent_paise ? lowered : null;
   const month = new Date().toLocaleDateString("en-IN", { month: "long" });
   const spendingLabel = p.spending_basis === "budget" ? `${month} budget` : "Usual spending and commitments";
 
@@ -170,11 +210,27 @@ export default function SavingScreen() {
                 : ""}
             </Txt>
           )}
+          {/* What's left to save is take-home minus the budget, so it moves when the budget does. Offer the
+              budget that would fit, if this month's spending still allows it; it's only filled in, not saved. */}
+          {fitBudget != null ? (
+            <Button
+              label={`Lower ${month}'s budget to ${formatPaise(fitBudget)}`}
+              variant="secondary"
+              onPress={() => setEditingBudget(fitBudget)}
+              className="mt-3 self-start"
+            />
+          ) : null}
         </View>
 
         <GroupLabel>How it adds up, a month</GroupLabel>
         <Group>
-          <Line first label="Take-home income" value={formatPaise(p.monthly_income_paise ?? 0)} />
+          <Line
+            first
+            label="Take-home income"
+            value={formatPaise(p.monthly_income_paise ?? 0)}
+            note={memory.data?.income_note ?? undefined}
+            onPress={() => setEditingIncome(true)}
+          />
           {p.spending_basis === "usual" && p.committed_paise ? (
             <Line label="Commitments" value={`−${formatPaise(p.committed_paise)}`} />
           ) : null}
@@ -182,6 +238,8 @@ export default function SavingScreen() {
             <Line
               label={p.spending_basis === "usual" ? `Usual spending (${p.usual_months} ${p.usual_months === 1 ? "month" : "months"})` : spendingLabel}
               value={`−${formatPaise(p.spending_basis === "usual" ? p.spending_paise - p.committed_paise : p.spending_paise)}`}
+              note={p.spending_basis === "budget" && st ? "Tap to change it" : undefined}
+              onPress={p.spending_basis === "budget" && st ? () => setEditingBudget(true) : undefined}
             />
           ) : null}
           {p.room_paise != null ? <Line label="Left to save" value={formatPaise(p.room_paise)} strong /> : null}
@@ -240,6 +298,20 @@ export default function SavingScreen() {
         ) : null}
       </ScrollView>
 
+      {st ? (
+        <BudgetSheet
+          visible={editingBudget !== false}
+          onClose={() => setEditingBudget(false)}
+          st={st}
+          start={typeof editingBudget === "number" ? editingBudget : null}
+        />
+      ) : null}
+      <IncomeSheet
+        visible={editingIncome}
+        onClose={() => setEditingIncome(false)}
+        income={p.monthly_income_paise}
+        note={memory.data?.income_note ?? null}
+      />
       <Sheet visible={editing} onClose={() => setEditing(false)}>
         <Txt weight="semibold" className="text-xl">
           How much a month?

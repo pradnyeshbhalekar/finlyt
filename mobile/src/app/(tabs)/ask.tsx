@@ -70,7 +70,7 @@ export default function Ask() {
   const handledQ = useRef<string | null>(null);
   const dictation = useDictation(setInput, setError);
   const hints = [
-    ...(meta.data?.categories ?? []).map((c) => c.name),
+    ...(meta.data?.categories ?? []).filter((c) => !c.hidden).map((c) => c.name),
     ...(meta.data?.people ?? []).map((p) => p.name),
     "kitna", "kharcha", "this week", "last month",
   ];

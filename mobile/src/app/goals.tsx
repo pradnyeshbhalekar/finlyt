@@ -1,12 +1,14 @@
 // Savings goals: each one with how much is saved and what a month it takes; tap one to put money
-// towards it. "New goal" starts one (also opened as /goals?new=1).
+// towards it. "New goal" starts one (also opened as /goals?new=1). Archived goals are kept under
+// "Archived", folded away, so they can be opened and brought back.
 import { router, useLocalSearchParams } from "expo-router";
-import { Plus, Target } from "lucide-react-native";
+import { Archive, Plus, Target } from "lucide-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 
 import { Meter } from "@/components/charts";
 import { GoalForm } from "@/components/goal-form";
+import { Group, GroupItem, GroupLabel } from "@/components/group";
 import { Button, Icon, Txt } from "@/components/ui";
 import { goalNote } from "@/lib/goals";
 import { formatPaise } from "@/lib/money";
@@ -21,6 +23,8 @@ export default function Goals() {
   const [adding, setAdding] = useState(startNew === "1");
   const [round, setRound] = useState(0);
   const items = (goals.data?.items ?? []).filter((g) => !g.archived);
+  const archived = (goals.data?.items ?? []).filter((g) => g.archived);
+  const [showArchived, setShowArchived] = useState(false);
 
   async function save(goal: { name: string; target_paise: number; due_on: string | null }) {
     const g = await create.mutateAsync(goal).catch(() => null);
@@ -93,6 +97,36 @@ export default function Goals() {
           }}
           className="mt-6"
         />
+        {archived.length > 0 ? (
+          showArchived ? (
+            <>
+              <GroupLabel>Archived</GroupLabel>
+              <Group>
+                {archived.map((g, i) => (
+                  <GroupItem
+                    key={g.id}
+                    first={i === 0}
+                    icon={Archive}
+                    title={g.name}
+                    subtitle={`${formatPaise(g.saved_paise)} of ${formatPaise(g.target_paise)}`}
+                    onPress={() => router.push({ pathname: "/goal/[id]", params: { id: String(g.id) } })}
+                  />
+                ))}
+              </Group>
+            </>
+          ) : (
+            <Pressable
+              onPress={() => setShowArchived(true)}
+              hitSlop={10}
+              accessibilityRole="button"
+              className="mt-6 self-center"
+            >
+              <Txt tone="muted" className="text-sm">
+                Show archived ({archived.length})
+              </Txt>
+            </Pressable>
+          )
+        ) : null}
       </ScrollView>
       <GoalForm
         key={round}
