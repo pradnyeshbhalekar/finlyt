@@ -9,7 +9,7 @@ from ..db import get_session
 from ..errors import ApiError
 from ..gemini import get_planner, tidy_reply
 from ..schemas import CheckInIn, PlanChatIn, PlanIn, PlannedItemIn
-from ..schemas_plan import BudgetIn, LimitsIn, PlannedItemPatch
+from ..schemas_plan import BudgetIn, LimitsIn, PlanDayIn, PlannedItemPatch, SpareIn
 from ..services import habits, memory, planning
 from ..timeutil import today_ist
 from ..validation import parse_body
@@ -167,6 +167,17 @@ def set_budget():
     return _changed(s, user_id, today)
 
 
+@bp.put("/plan/spare")
+def set_spare():
+    """{"spare_for": "cushion"}: the budget's spare is kept for surprises. Null: ask me again."""
+    data = parse_body(SpareIn)
+    s = get_session()
+    user_id = current_user().id
+    today = today_ist()
+    planning.set_spare_for(s, user_id, today, data.spare_for)
+    return _changed(s, user_id, today)
+
+
 @bp.put("/plan/limits")
 def set_limits():
     """The usual day's limit and the bigger days, from today. Earlier days keep theirs."""
@@ -176,6 +187,32 @@ def set_limits():
     today = today_ist()
     planning.set_limits(s, user_id, today, data.daily_limit_paise, data.big_day_limit_paise, data.big_days_per_week)
     return _changed(s, user_id, today)
+
+
+@bp.get("/plan/weeks")
+def plan_weeks():
+    """This week and the ones after it, day by day, with the bigger days I've chosen."""
+    return planning.weeks(get_session(), current_user().id, today_ist())
+
+
+@bp.put("/plan/days/<day>")
+def set_day(day: str):
+    """{"big": true}: that day is a bigger day (`limit_paise` gives it its own limit). {"big": false}:
+    it isn't; today or a past day then stays over its limit and isn't asked about again. Answers
+    with the weeks (the status is in them)."""
+    from datetime import date
+
+    data = parse_body(PlanDayIn)
+    try:
+        when = date.fromisoformat(day)
+    except ValueError:
+        raise ApiError(422, "bad_day", "That isn't a day.") from None
+    s = get_session()
+    user_id = current_user().id
+    today = today_ist()
+    planning.set_day(s, user_id, today, when, data.big, data.limit_paise)
+    s.commit()
+    return planning.weeks(s, user_id, today)
 
 
 @bp.post("/plan/items")

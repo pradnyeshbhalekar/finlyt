@@ -292,13 +292,13 @@ def _answer(s, user_id: int, messages: list[tuple[str, str]]) -> tuple[str, str,
             got.remember([update])
             return {"saved": update.text}
         if name == "month_report":
-            report = reports.month_report(s, user_id, reports.parse_month(args.get("month")))
+            report = reports.month_report(s, user_id, reports.parse_month(s, user_id, args.get("month")))
             if args.get("show"):
                 got.report = report
             return reports.for_model(report)
         return insights.call(s, user_id, name, args)
 
-    system = f"{ASK_PROMPT}\n{memory.context(s, user_id)}\n{insights.week_hint()}"
+    system = f"{ASK_PROMPT}\n{memory.context(s, user_id)}\n{insights.week_hint(s, user_id)}"
     reply, model, used = get_agent()(
         system=system,
         messages=messages,

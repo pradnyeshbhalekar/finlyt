@@ -15,6 +15,23 @@ export function startOfMonth(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), 1);
 }
 
+/** "30 Nov" for a YYYY-MM-DD day. */
+export function shortDay(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+}
+
+/** "30 Nov to 31 Dec". */
+export function dayRange(start: string, end: string): string {
+  return `${shortDay(start)} to ${shortDay(end)}`;
+}
+
+/** A day (YYYY-MM-DD) moved by some days. */
+export function addDays(day: string, by: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return isoDate(new Date(y, m - 1, d + by));
+}
+
 export function dayLabel(day: string): string {
   const today = new Date();
   const yesterday = new Date(today);

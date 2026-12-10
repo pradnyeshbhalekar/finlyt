@@ -138,6 +138,8 @@ export type Proposal = {
   transfers: TxnNote[];
   ignored: TxnNote[];
   model: string;
+  /** The note only said the salary came in: nothing to log, ask which day instead. */
+  salary?: { day: string; month: string; label: string };
 };
 
 export type LogCommit = {
@@ -180,9 +182,114 @@ export type PlannedItem = {
   passed?: boolean;
 };
 
+/** A month as Finlyt counts it: from its 1st, or from the day the salary came in (if you log that). */
+export type Period = {
+  month: string; // YYYY-MM, the month it's named after
+  label: string; // "December"
+  start: string;
+  end: string;
+  /** It starts on a salary day you logged. */
+  salary: boolean;
+};
+
+/** GET /api/salary-month. */
+export type SalaryMonth = {
+  /** You've logged at least one salary day. */
+  on: boolean;
+  today: string;
+  current: Period;
+  /** Around the turn of the month: the month whose salary Finlyt hasn't heard about yet. */
+  ask: { month: string; label: string } | null;
+  pay_days: (Period & { day: string })[];
+};
+
+/** One line in the count of money saved. A take-out has a negative amount. */
+export type SavingsEntry = {
+  id: number;
+  kind: "start" | "month" | "add" | "take_out";
+  label: string;
+  amount_paise: number;
+  month: string | null;
+  note: string | null;
+  day: string;
+};
+
+/** GET /api/savings. */
+export type Savings = {
+  total_paise: number;
+  /** You've said what you already had, so Finlyt counts from there. */
+  started: boolean;
+  /** The month that just ended, until you say what it saved. */
+  ask: { month: string; label: string; income_paise: number | null; spent_paise: number; left_paise: number | null } | null;
+  entries: SavingsEntry[];
+};
+
+/** Today went past its limit and you haven't said whether it's a bigger day. */
+export type BigDayAsk = {
+  day: string;
+  spent_paise: number;
+  /** Today's limit as it stands (the usual day's). */
+  limit_paise: number;
+  /** What "yes" raises today to; null when the plan has one limit, so you say how much. */
+  big_limit_paise: number | null;
+  big_days_per_week: number;
+  /** Bigger days this week already, today left out. */
+  big_days_taken: number;
+};
+
+/** One day in the weeks view. */
+export type PlanWeekDay = {
+  day: string;
+  when: "past" | "today" | "future";
+  /** Null before the first limits were set. */
+  limit_paise: number | null;
+  big: boolean;
+  /** A bigger day with its own limit, not the plan's. */
+  own_limit: boolean;
+  /** You answered "no": the day stays over. */
+  said_no: boolean;
+  /** Everyday spending that day; null for days still to come. */
+  spent_paise: number | null;
+  /** Past its limit with nothing said yet. */
+  ask: boolean;
+  editable: boolean;
+  trip: boolean;
+  next_month: boolean;
+};
+
+export type PlanWeek = {
+  start: string;
+  end: string;
+  days: PlanWeekDay[];
+  big_days: number;
+  /** The plan's bigger days this week that no day is chosen for yet. */
+  big_days_not_chosen: number;
+  limit_total_paise: number;
+  up_to_paise: number;
+  spent_paise: number;
+};
+
+/** GET /api/plan/weeks: this week and the ones after it. */
+export type PlanWeeks = {
+  today: string;
+  check_in_weekday: number;
+  period: Period;
+  plan: PlanStatus["plan"];
+  weeks: PlanWeek[];
+  fit: { room_paise: number; projected_paise: number; spare_paise: number; chosen_extra_paise?: number } | null;
+  status: PlanStatus;
+};
+
 export type PlanStatus = {
   today: string;
   month: string;
+  /** Older servers leave this out. */
+  period?: Period;
+  /** What you said the budget's spare is for; null until you say. */
+  spare_for?: "cushion" | null;
+  income_paise?: number | null;
+  /** Take-home income minus the budget: what's meant for saving. */
+  outside_budget_paise?: number | null;
   days_left: number;
   budget_paise: number | null;
   spent_month_paise: number;
@@ -200,8 +307,10 @@ export type PlanStatus = {
     notes: string | null;
   } | null;
   today_spent_paise: number;
-  /** The usual limit, or the bigger one once today has gone past it and the week has one left. */
+  /** The usual limit, or the bigger one if you said today is a bigger day. */
   today_limit_paise: number | null;
+  /** Set when today is over its limit and you haven't answered yet (older servers leave it out). */
+  big_day_ask?: BigDayAsk | null;
   today_is_big_day: boolean;
   /** Bigger days still left this week (null without bigger days). */
   big_days_left: number | null;
@@ -440,6 +549,7 @@ export type ImportBatch = {
 export type MonthReport = {
   month: string; // YYYY-MM
   label: string; // "November 2026"
+  period?: Period;
   first_day: string;
   last_day: string;
   current: boolean;
@@ -665,6 +775,10 @@ export type SavingPlan = {
   suggested_paise: number | null;
   target_paise: number | null;
   target_is_set: boolean;
+  /** The target as a share of take-home income, when it was set that way. */
+  target_percent?: number | null;
+  /** The running count of money saved (older servers leave it out). */
+  saved_total_paise?: number;
   /** This month's budget, or usual spending plus commitments. */
   spending_paise: number | null;
   spending_basis: "budget" | "usual" | null;

@@ -21,6 +21,9 @@ import { KeyboardAware } from "@/components/keyboard";
 import { CheckInNudge, SummaryTiles, TodayHero } from "@/components/home-summary";
 import { ProposalCard } from "@/components/proposal-card";
 import { ReadingCard } from "@/components/reading-card";
+import { BigDayAsk } from "@/components/big-day-ask";
+import { SalaryAsk, SalaryDaySheet, startedLine } from "@/components/salary-ask";
+import { SavingsAsk } from "@/components/savings-ask";
 import { useTabBarHeight } from "@/components/tab-bar";
 import { ToLog } from "@/components/to-log";
 import { TourTarget } from "@/components/tour";
@@ -78,10 +81,14 @@ export default function Home() {
   const today = isoDate(now);
   const meta = useMeta();
   const day = useStats(today, today);
-  const month = useStats(isoDate(startOfMonth(now)), today);
   const todays = useExpenses({ from: today, to: today, limit: 100 });
   const latest = useExpenses({ limit: 1 }); // has anything ever been logged?
   const plan = usePlan();
+  // The month starts on its 1st, or on the day the salary came in (Settings → Salary month).
+  const period = plan.data?.period;
+  const month = useStats(period?.start ?? isoDate(startOfMonth(now)), today);
+  // "got my salary" typed in the box: the day to start the sheet from.
+  const [salaryDay, setSalaryDay] = useState<string | null>(null);
   const txns = usePendingTxns();
   const resolveTxn = useResolveTxn();
   const propose = useProposeLog();
@@ -170,6 +177,12 @@ export default function Home() {
         txnIds: picked ? [picked.id] : undefined,
       });
       const count = entryCount(proposal);
+      if (count === 0 && proposal.salary) {
+        // Not spending: ask which day it came in, then the month it pays for starts there.
+        draft.setText("");
+        setSalaryDay(proposal.salary.day);
+        return;
+      }
       if (count === 0) {
         const question =
           proposal.questions[0] ?? "I couldn't find any spending in that. Add an amount, like “chai 40”.";
@@ -332,12 +345,16 @@ export default function Home() {
               <TourTarget id="tiles">
                 <SummaryTiles
                   monthPaise={month.data?.spend_paise ?? 0}
+                  monthLabel={period?.label}
                   budgetPaise={plan.data?.budget_paise ?? null}
                   owedToMePaise={owed}
                   iOwePaise={iOwe}
                 />
               </TourTarget>
+              <BigDayAsk onError={(message) => logDraft.notice(message)} />
               <CheckInNudge plan={plan.data} />
+              <SalaryAsk onError={(message) => logDraft.notice(message)} />
+              <SavingsAsk />
             </>
           )}
 
@@ -538,6 +555,12 @@ export default function Home() {
         onForm={() => router.push("/expense/new")}
         onScan={() => void scanReceipt()}
         onPasteSms={() => void pasteSms()}
+      />
+      <SalaryDaySheet
+        day={salaryDay}
+        onClose={() => setSalaryDay(null)}
+        onSaved={(day) => logDraft.notice(startedLine(day))}
+        onError={(message) => logDraft.notice(message)}
       />
     </Screen>
   );

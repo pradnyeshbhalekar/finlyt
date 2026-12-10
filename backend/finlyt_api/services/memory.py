@@ -189,6 +189,11 @@ def context(s: Session, user_id: int) -> str:
                 f"- Saving 20% of that is {rupees(save or 0)} a month, which leaves {rupees(left - (save or 0))} a month "
                 "for everyday spending and planned items. That's my saving target unless I set my own."
             )
+    from . import savings
+
+    saved = savings.context(s, user_id)
+    if saved:
+        lines.append(saved)
     return "What Finlyt remembers about my money:\n" + "\n".join(lines)
 
 

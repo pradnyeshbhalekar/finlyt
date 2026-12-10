@@ -1,13 +1,17 @@
 """Monthly budget, Sunday check-ins and the daily limit.
 
 The model (agreed with the user):
-- A budget for each calendar month.
+- A budget for each month. A month starts on its 1st, or on the day my salary came in if I
+  log that (services/periods.py); everything here goes by that month.
 - Planned items: bigger known expenses set aside first (rent, a trip). Spending in a planned
   item's category that month counts against it, up to its amount, not against the daily limit.
 - A daily limit for everyday spending, set at each check-in and fixed until the next one.
   Optionally, bigger days: a higher limit for a few days a week (most of my days are ₹50-100,
-  a few go to ₹300). A day that goes past the usual limit becomes one of the week's bigger days
-  while the week has some left. Weeks start on my check-in day.
+  a few go to ₹300). Which days those are is mine to say (the `plan_days` table): I choose them
+  ahead, or when a day goes past its usual limit Finlyt asks once, "is today a bigger day?". Yes
+  raises that day's limit, no leaves the day over. Finlyt never decides it. (Days before
+  `ASK_FROM` were decided by the old rule, and keep what it gave them.) Weeks start on my
+  check-in day.
 - The buffer: what's left under each day's limit on past days is kept aside for unplanned
   things (and overspending eats into it). It is never added to later days' limits.
 
@@ -26,9 +30,11 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
-from ..models import Budget, Category, Expense, PlannedItem, SpendingPlan, User
+from ..models import Budget, Category, Expense, PlanDay, PlannedItem, SpendingPlan, User
 from ..money import rupees, to_paise
 from ..timeutil import IST, ist_day_bounds
+from . import periods
+from .periods import Period
 
 PLAN_SYSTEM_PROMPT = """\
 You are Finlyt, a friendly money coach inside my expense tracker. Once a week, on my check-in \
@@ -40,8 +46,8 @@ How the plan works:
 - Planned items: bigger, known expenses set aside first, like rent, bills, EMIs, trips, gifts, a \
 family dinner or a big purchase. Each has an amount, a category, and a date if I know it.
 - A usual-day limit for everything else (food, autos, chai), and optionally bigger days: a \
-higher limit for a few days a week. A day that goes past the usual limit uses up one of that \
-week's bigger days. Both stay the same until the next check-in. Whatever I don't spend under a \
+higher limit for a few days a week. I pick which days are the bigger ones (ahead of time, or \
+when the app asks me after a day goes past the usual limit); never pick them for me. Both stay the same until the next check-in. Whatever I don't spend under a \
 day's limit is kept aside as a buffer for unplanned things; encourage keeping it for surprises.
 
 Fit the limits to me, not to the budget:
@@ -135,6 +141,13 @@ def floor10(paise: int) -> int:
     return max(paise, 0) // 1000 * 1000
 
 
+# From this day on, a day is a bigger day only if I said so. Before it, a day that went past the
+# usual limit became one by itself while its week had some left: those days keep that.
+ASK_FROM = date(2026, 12, 10)
+
+# How far ahead a day can be chosen, and how many weeks the app shows.
+WEEKS_AHEAD = 8
+
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
@@ -163,6 +176,15 @@ def projected_paise(daily: int, big: int | None, big_days: int, days: int) -> in
     return daily * days + extra * days // 7
 
 
+def big_amount(plan: SpendingPlan, mark: PlanDay) -> int | None:
+    """The limit of a day I said is a bigger day: its own, or the plan's bigger-day limit. None
+    if neither is above the usual limit (the plan changed since), so it's a usual day."""
+    for amount in (mark.limit_paise, plan.big_day_limit_paise if has_big_days(plan) else None):
+        if amount and amount > plan.daily_limit_paise:
+            return amount
+    return None
+
+
 @dataclass
 class DayLimit:
     limit: int
@@ -172,6 +194,7 @@ class DayLimit:
 @dataclass
 class MonthNumbers:
     today: date
+    period: Period  # the month today is in: from the 1st, or from my salary day
     budget: Budget | None
     plans: list[SpendingPlan]  # every plan that could apply this month, oldest first
     items: list[PlannedItem]
@@ -189,6 +212,8 @@ class MonthNumbers:
     # This month's spending by category (trips left out), so items the AI proposes in a category
     # that wasn't planned before still count what's already spent there.
     spent_by_category: dict[int, int] = field(default_factory=dict)
+    # What I said about single days (bigger day or not), from the month's first week on.
+    marks: dict[date, PlanDay] = field(default_factory=dict)
 
     def plan_on(self, day: date) -> SpendingPlan | None:
         current = None
@@ -199,7 +224,7 @@ class MonthNumbers:
 
     @property
     def days_left(self) -> int:
-        return (month_end(self.today) - self.today).days + 1
+        return (self.period.end - self.today).days + 1
 
     @property
     def planned_total(self) -> int:
@@ -226,35 +251,64 @@ class MonthNumbers:
         return left + self.trips_left
 
     def everyday_on(self, day: date) -> int:
-        return self.flexible_by_day.get(day, 0) if day >= month_start(self.today) else self.before_month_by_day.get(day, 0)
+        return self.flexible_by_day.get(day, 0) if day >= self.period.start else self.before_month_by_day.get(day, 0)
 
-    def day_limits(self) -> tuple[dict[date, DayLimit], dict[date, int]]:
-        """Each day's limit, from the start of the month's first week to today, and how many
-        bigger days each week has used. Days are taken in order: one that goes past the usual
-        limit is a bigger day while its week has some left."""
+    def day_limits(self, until: date | None = None) -> tuple[dict[date, DayLimit], dict[date, int]]:
+        """Each day's limit, from the start of the month's first week to today (or `until`, which
+        can be ahead), and how many bigger days each week has. A day is a bigger day when I said
+        so. Before `ASK_FROM`, a day I said nothing about that went past the usual limit was one
+        while its week had some left."""
         limits: dict[date, DayLimit] = {}
         used: dict[date, int] = defaultdict(int)
-        day = week_start(month_start(self.today), self.weekday)
-        while day <= self.today:
+        day = week_start(self.period.start, self.weekday)
+        while day <= (until or self.today):
             plan = self.plan_on(day)
             if plan is not None:
                 week = week_start(day, self.weekday)
-                big = (
-                    has_big_days(plan)
+                mark = self.marks.get(day)
+                amount = None
+                if mark is not None:
+                    amount = big_amount(plan, mark) if mark.big else None
+                elif (
+                    day < ASK_FROM
+                    and has_big_days(plan)
                     and self.everyday_on(day) > plan.daily_limit_paise
                     and used[week] < plan.big_days_per_week
-                )
-                if big:
+                ):
+                    amount = plan.big_day_limit_paise
+                if amount is not None:
                     used[week] += 1
-                limits[day] = DayLimit(plan.big_day_limit_paise if big else plan.daily_limit_paise, big)
+                limits[day] = DayLimit(amount if amount is not None else plan.daily_limit_paise, amount is not None)
             day += timedelta(days=1)
         return limits, used
+
+    def chosen_extra(self) -> int:
+        """What the bigger days I chose from today to the month's end add to the usual projection
+        (which already counts the plan's bigger days a week at the plan's bigger limit): a day
+        beyond the week's count, or one with its own limit. Can be negative (a smaller own limit)."""
+        plan = self.plan_on(self.today)
+        if plan is None:
+            return 0
+        step = plan.big_day_limit_paise - plan.daily_limit_paise if has_big_days(plan) else 0
+        per_week = plan.big_days_per_week if has_big_days(plan) else 0
+        extra: dict[date, int] = defaultdict(int)
+        count: dict[date, int] = defaultdict(int)
+        for day, mark in self.marks.items():
+            if not (self.today <= day <= self.period.end) or not mark.big:
+                continue
+            amount = big_amount(plan, mark)
+            if amount is None:
+                continue
+            week = week_start(day, self.weekday)
+            extra[week] += amount - plan.daily_limit_paise
+            count[week] += 1
+        return sum(extra[week] - min(count[week], per_week) * step for week in extra)
 
     @property
     def buffer(self) -> int:
         """Under-limit savings on past days of this month (overspending draws it down)."""
         limits, _ = self.day_limits()
-        first = month_start(self.today)
+        first = self.period.start
         return sum(
             # A day away on a trip adds nothing to the buffer: its spending is the trip's.
             min(limit.limit - self.flexible_by_day.get(day, 0), 0)
@@ -278,8 +332,10 @@ class MonthNumbers:
 
 
 def load_month(s: Session, user_id: int, today: date) -> MonthNumbers:
-    first, last = month_start(today), month_end(today)
-    budget = s.scalar(select(Budget).where(Budget.user_id == user_id, Budget.month == first))
+    period = periods.period_of(s, user_id, today)
+    # Budgets and planned items are stored under the month's name; its days start at `first`.
+    key, first, last = period.key, period.start, period.end
+    budget = s.scalar(select(Budget).where(Budget.user_id == user_id, Budget.month == key))
     plans = list(
         s.scalars(
             select(SpendingPlan)
@@ -290,14 +346,19 @@ def load_month(s: Session, user_id: int, today: date) -> MonthNumbers:
     items = list(
         s.scalars(
             select(PlannedItem)
-            .where(PlannedItem.user_id == user_id, PlannedItem.month == first)
+            .where(PlannedItem.user_id == user_id, PlannedItem.month == key)
             .order_by(PlannedItem.due_on.nulls_last(), PlannedItem.id)
         )
     )
     weekday = s.scalar(select(User.check_in_weekday).where(User.id == user_id))
-    numbers = MonthNumbers(today=today, budget=budget, plans=plans, items=items, weekday=6 if weekday is None else weekday)
+    numbers = MonthNumbers(
+        today=today, period=period, budget=budget, plans=plans, items=items, weekday=6 if weekday is None else weekday
+    )
 
     first_week = week_start(first, numbers.weekday)
+    numbers.marks = {
+        m.day: m for m in s.scalars(select(PlanDay).where(PlanDay.user_id == user_id, PlanDay.day >= first_week))
+    }
     if first_week < first:
         before_start, before_end = ist_day_bounds(first_week, first - timedelta(days=1))
         for occurred_at, share in s.execute(
@@ -353,11 +414,25 @@ def status(s: Session, user_id: int, today: date) -> dict[str, Any]:
     n = load_month(s, user_id, today)
     plan = n.plan_on(today)
     today_spent = n.flexible_by_day.get(today, 0)
-    limits, used = n.day_limits()
+    this_week = week_start(today, n.weekday)
+    # To the week's end, so a bigger day chosen for later this week counts as taken.
+    limits, used = n.day_limits(this_week + timedelta(days=6))
     today_limit = limits.get(today)
-    big_days_left = (
-        max(plan.big_days_per_week - used[week_start(today, n.weekday)], 0) if plan is not None and has_big_days(plan) else None
-    )
+    big_days_left = max(plan.big_days_per_week - used[this_week], 0) if plan is not None and has_big_days(plan) else None
+    # Today went past its limit and I haven't said whether it's a bigger day: asked once.
+    ask = None
+    if plan is not None and today_limit is not None and today not in n.marks and today_spent > today_limit.limit:
+        ask = {
+            "day": today.isoformat(),
+            "spent_paise": today_spent,
+            "limit_paise": today_limit.limit,
+            # What "yes" raises today to: the plan's bigger-day limit. Null: the plan has none, so
+            # the app asks how much.
+            "big_limit_paise": plan.big_day_limit_paise if has_big_days(plan) else None,
+            "big_days_per_week": plan.big_days_per_week if has_big_days(plan) else 0,
+            # Bigger days this week already, today left out.
+            "big_days_taken": used[this_week],
+        }
     absorbed = dict(n.absorbed_by_category)
     items = []
     for item in n.items:
@@ -376,9 +451,14 @@ def status(s: Session, user_id: int, today: date) -> dict[str, Any]:
             }
         )
     check_in_day = today.weekday() == n.weekday
+    from . import memory
+
+    income = memory.income(s, user_id)
     return {
         "today": today.isoformat(),
-        "month": month_start(today).isoformat(),
+        "month": n.period.key.isoformat(),
+        # Where the month starts and ends: its 1st, or the day my salary came in.
+        "period": n.period.json(),
         "days_left": n.days_left,
         "budget_paise": n.budget.amount_paise if n.budget else None,
         "spent_month_paise": n.spent,
@@ -388,11 +468,11 @@ def status(s: Session, user_id: int, today: date) -> dict[str, Any]:
         "planned_items": items,
         "plan": plan_json(plan) if plan else None,
         "today_spent_paise": today_spent,
-        # Today's limit: the usual one, or the bigger one once today has gone past it and the
-        # week still has a bigger day left.
+        # Today's limit: the usual one, or the bigger one if I said today is a bigger day.
         "today_limit_paise": today_limit.limit if today_limit else None,
         "today_is_big_day": bool(today_limit and today_limit.big),
         "big_days_left": big_days_left,
+        "big_day_ask": ask,
         "today_left_paise": today_limit.limit - today_spent if today_limit else None,
         "buffer_paise": n.buffer,
         "available_paise": n.available(),
@@ -402,6 +482,12 @@ def status(s: Session, user_id: int, today: date) -> dict[str, Any]:
         "fit": fit_json(n, plan),
         "spent_by_category": {str(cid): paise for cid, paise in n.spent_by_category.items()},
         "check_in_weekday": n.weekday,
+        # The part of the budget the limits don't use (`fit.spare_paise`): what I said it's for
+        # ("cushion"), or null if I haven't, so the app asks.
+        "spare_for": n.budget.spare_for if n.budget else None,
+        # My take-home income, and what of it is outside the budget (it's what I save).
+        "income_paise": income,
+        "outside_budget_paise": income - n.budget.amount_paise if income is not None and n.budget else None,
         # Time to talk: no plan yet, a new month without a budget, or a check-in day not yet planned.
         "check_in_due": plan is None
         or n.budget is None
@@ -450,11 +536,18 @@ def build_context(s: Session, user_id: int, today: date) -> str:
     plan = n.plan_on(today)
     names = dict(s.execute(select(Category.id, Category.name).where(Category.user_id == user_id)).all())
     lines = [
-        f"Today: {today.strftime('%A %d %B %Y')}. Days left in {today.strftime('%B')}, including today: {n.days_left}.",
+        f"Today: {today.strftime('%A %d %B %Y')}. Days left in {n.period.label}, including today: {n.days_left}.",
         f"My check-in day: {WEEKDAYS[n.weekday]}. Weeks run from one check-in to the next.",
-        f"Budget for {today.strftime('%B')}: {rupees(n.budget.amount_paise) if n.budget else 'not set yet'}.",
+        f"Budget for {n.period.label}: {rupees(n.budget.amount_paise) if n.budget else 'not set yet'}.",
         f"Spent so far this month (my share): {rupees(n.spent)}.",
     ]
+    if n.period.salary or n.period.end != month_end(n.period.key):
+        lines.insert(
+            1,
+            f"My month runs from the day my salary comes in: {n.period.label} is {n.period.start.strftime('%d %b')} to "
+            f"{n.period.end.strftime('%d %b')} (it ends earlier if the next salary comes before that). "
+            f"\"This month\" always means {n.period.label}.",
+        )
     if n.items:
         lines.append("Planned items this month:")
         absorbed = dict(n.absorbed_by_category)
@@ -488,10 +581,17 @@ def build_context(s: Session, user_id: int, today: date) -> str:
         else:
             lines.append(f"Current daily limit: {rupees(plan.daily_limit_paise)} (since {since}), no bigger days.")
         week = [today - timedelta(days=i) for i in range(7, 0, -1)]
-        spent_week = sum(n.flexible_by_day.get(d, 0) for d in week if d.month == today.month)
+        spent_week = sum(n.flexible_by_day.get(d, 0) for d in week if d >= n.period.start)
         lines.append(f"Everyday spending in the last 7 days (this month): {rupees(spent_week)}.")
     else:
         lines.append("No daily limit set yet.")
+    chosen = sorted(d for d, m in n.marks.items() if m.big and d >= today and big_amount(plan, m)) if plan else []
+    if chosen:
+        lines.append(
+            "Bigger days I've chosen ahead: "
+            + ", ".join(f"{d.strftime('%a %d %b')} (up to {rupees(big_amount(plan, n.marks[d]))})" for d in chosen)
+            + ". Keep them unless I say otherwise; the app holds them."
+        )
     lines.append(f"Buffer kept aside for unplanned things: {rupees(n.buffer)}.")
     average, top, days = _recent_everyday_spend(s, user_id, today)
     if top:
@@ -526,7 +626,7 @@ def resolve_plan(s: Session, user_id: int, today: date, g) -> dict[str, Any]:
     }
     issues: list[str] = []
     items = []
-    first, last = month_start(today), month_end(today)
+    first, last = item_days(n.period)
     for item in g.planned_items:
         amount = to_paise(item.amount)
         if amount <= 0 or not item.description.strip():
@@ -648,7 +748,8 @@ def _add_commitments(
 
 
 def commit_plan(s: Session, user_id: int, today: date, data) -> None:
-    first = month_start(today)
+    period = periods.period_of(s, user_id, today)
+    first = period.key
     set_budget(s, user_id, today, data.monthly_budget_paise)
     plan = set_limits(s, user_id, today, data.daily_limit_paise, data.big_day_limit_paise, data.big_days_per_week)
     plan.notes = data.notes
@@ -656,7 +757,7 @@ def commit_plan(s: Session, user_id: int, today: date, data) -> None:
     owned = set(s.scalars(select(Category.id).where(Category.user_id == user_id)))
     s.execute(delete(PlannedItem).where(PlannedItem.user_id == user_id, PlannedItem.month == first))
     for item in data.planned_items:
-        _check_item(owned, first, item.description, item.due_on, item.category_id)
+        _check_item(owned, period, item.description, item.due_on, item.category_id)
         s.add(
             PlannedItem(
                 user_id=user_id,
@@ -677,7 +778,7 @@ def commit_plan(s: Session, user_id: int, today: date, data) -> None:
 
 def set_budget(s: Session, user_id: int, today: date, amount_paise: int) -> Budget:
     """This month's budget, made or changed."""
-    first = month_start(today)
+    first = periods.period_of(s, user_id, today).key
     budget = s.scalar(select(Budget).where(Budget.user_id == user_id, Budget.month == first))
     if budget is None:
         budget = Budget(user_id=user_id, month=first, amount_paise=amount_paise)
@@ -685,6 +786,15 @@ def set_budget(s: Session, user_id: int, today: date, amount_paise: int) -> Budg
     budget.amount_paise = amount_paise
     s.flush()
     return budget
+
+
+def set_spare_for(s: Session, user_id: int, today: date, spare_for: str | None) -> None:
+    """What this month's spare is for ("cushion"), or null to be asked again."""
+    budget = s.scalar(select(Budget).where(Budget.user_id == user_id, Budget.month == periods.period_of(s, user_id, today).key))
+    if budget is None:
+        raise ApiError(422, "no_budget", "There's no monthly budget yet")
+    budget.spare_for = spare_for
+    s.flush()
 
 
 def set_limits(s: Session, user_id: int, today: date, daily: int, big: int | None, big_days: int) -> SpendingPlan:
@@ -701,10 +811,17 @@ def set_limits(s: Session, user_id: int, today: date, daily: int, big: int | Non
     return plan
 
 
-def _check_item(owned: set[int], first: date, description: str, due_on: date | None, category_id: int | None) -> None:
+def item_days(period: Period) -> tuple[date, date]:
+    """The days a planned item of this month can be dated: from where the month starts to the end
+    of its calendar month (kept even if the next salary comes a day or two before that)."""
+    return min(period.start, period.key), max(period.end, month_end(period.key))
+
+
+def _check_item(owned: set[int], period: Period, description: str, due_on: date | None, category_id: int | None) -> None:
     if category_id is not None and category_id not in owned:
         raise ApiError(422, "unknown_category", f"Category {category_id} doesn't exist")
-    if due_on is not None and month_start(due_on) != first:
+    first, last = item_days(period)
+    if due_on is not None and not (first <= due_on <= last):
         raise ApiError(422, "bad_date", f"{description} isn't dated this month")
 
 
@@ -716,11 +833,11 @@ def add_item(
     s: Session, user_id: int, today: date, *, description: str, amount_paise: int, due_on: date | None, category_id: int | None
 ) -> PlannedItem:
     """Something set aside this month."""
-    first = month_start(today)
+    period = periods.period_of(s, user_id, today)
     description = description.strip()[:200]
-    _check_item(_owned_categories(s, user_id), first, description, due_on, category_id)
+    _check_item(_owned_categories(s, user_id), period, description, due_on, category_id)
     item = PlannedItem(
-        user_id=user_id, month=first, due_on=due_on, description=description, amount_paise=amount_paise, category_id=category_id
+        user_id=user_id, month=period.key, due_on=due_on, description=description, amount_paise=amount_paise, category_id=category_id
     )
     s.add(item)
     s.flush()
@@ -732,7 +849,7 @@ def get_item(s: Session, user_id: int, today: date, item_id: int) -> PlannedItem
     item = s.get(PlannedItem, item_id)
     if item is None or item.user_id != user_id:
         raise ApiError(404, "not_found", "That isn't set aside any more.")
-    if item.month != month_start(today):
+    if item.month != periods.period_of(s, user_id, today).key:
         raise ApiError(409, "past_month", "That was set aside for another month, which can't be changed now.")
     return item
 
@@ -743,7 +860,7 @@ def change_item(s: Session, user_id: int, today: date, item: PlannedItem, change
     due_on = changes.get("due_on", item.due_on)
     category_id = changes.get("category_id", item.category_id)
     # Checked before anything is set: the check's query would flush a bad category first.
-    _check_item(_owned_categories(s, user_id), item.month, description, due_on, category_id)
+    _check_item(_owned_categories(s, user_id), periods.period_for(s, user_id, item.month), description, due_on, category_id)
     item.description, item.due_on, item.category_id = description, due_on, category_id
     if changes.get("amount_paise") is not None:
         item.amount_paise = changes["amount_paise"]
@@ -760,8 +877,117 @@ def fit_json(n: MonthNumbers, plan: SpendingPlan | None) -> dict[str, Any] | Non
         return None
     room = available + n.flexible_by_day.get(n.today, 0)
     big_days = plan.big_days_per_week if has_big_days(plan) else 0
-    projected = projected_paise(plan.daily_limit_paise, plan.big_day_limit_paise, big_days, n.days_left)
-    return {"room_paise": room, "projected_paise": projected, "spare_paise": room - projected}
+    # Plus what the bigger days I chose add beyond the plan's count (or their own limits).
+    chosen = n.chosen_extra()
+    projected = projected_paise(plan.daily_limit_paise, plan.big_day_limit_paise, big_days, n.days_left) + chosen
+    return {"room_paise": room, "projected_paise": projected, "spare_paise": room - projected, "chosen_extra_paise": chosen}
+
+
+# ── Single days: bigger days I choose, and the weeks ahead ───────────────────
+
+
+def day_window(n: MonthNumbers) -> tuple[date, date]:
+    """The days I can say something about: from this week's start (or the month's, if earlier) to
+    the end of the weeks shown."""
+    this_week = week_start(n.today, n.weekday)
+    return min(this_week, n.period.start), this_week + timedelta(days=7 * WEEKS_AHEAD - 1)
+
+
+def set_day(s: Session, user_id: int, today: date, day: date, big: bool, limit_paise: int | None) -> None:
+    """Say a day is a bigger day (with the plan's bigger limit, or its own), or that it isn't.
+    "Isn't" for a day still to come just clears it: if it goes over, Finlyt asks then."""
+    n = load_month(s, user_id, today)
+    first, last = day_window(n)
+    if not (first <= day <= last):
+        raise ApiError(422, "bad_day", "That day can't be changed: it's before this month or too far ahead.")
+    plan = n.plan_on(day)
+    if plan is None:
+        raise ApiError(422, "no_plan", "Set a daily limit first.")
+    if big:
+        if limit_paise is not None and limit_paise <= plan.daily_limit_paise:
+            raise ApiError(422, "not_bigger", f"A bigger day's limit has to be more than the usual {rupees(plan.daily_limit_paise)}.")
+        if limit_paise is None and not has_big_days(plan):
+            raise ApiError(422, "needs_limit", "Your plan has no bigger-day limit, so say how much this day can go up to.")
+    mark = n.marks.get(day)
+    if not big and day > today:
+        if mark is not None:
+            s.delete(mark)
+    else:
+        if mark is None:
+            mark = PlanDay(user_id=user_id, day=day, big=big)
+            s.add(mark)
+        mark.big = big
+        mark.limit_paise = limit_paise if big else None
+    s.flush()
+
+
+def weeks(s: Session, user_id: int, today: date) -> dict[str, Any]:
+    """This week and the ones after it, day by day: each day's limit, whether it's a bigger day,
+    what was spent on the days so far, and whether the limits fit the month."""
+    n = load_month(s, user_id, today)
+    plan = n.plan_on(today)
+    first, last = day_window(n)
+    this_week = week_start(today, n.weekday)
+    limits, _ = n.day_limits(last)
+    per_week = plan.big_days_per_week if plan is not None and has_big_days(plan) else 0
+    step = plan.big_day_limit_paise - plan.daily_limit_paise if plan is not None and has_big_days(plan) else 0
+    out = []
+    for w in range(WEEKS_AHEAD):
+        start = this_week + timedelta(days=7 * w)
+        days = []
+        for i in range(7):
+            day = start + timedelta(days=i)
+            limit = limits.get(day)
+            spent = n.everyday_on(day) if day <= today else None
+            mark = n.marks.get(day)
+            days.append(
+                {
+                    "day": day.isoformat(),
+                    "when": "today" if day == today else "past" if day < today else "future",
+                    # Null before the first limits were set.
+                    "limit_paise": limit.limit if limit else None,
+                    "big": bool(limit and limit.big),
+                    # Its own limit, not the plan's bigger-day one.
+                    "own_limit": bool(limit and limit.big and mark is not None and mark.limit_paise == limit.limit),
+                    # I answered "no": the day stays over.
+                    "said_no": mark is not None and not mark.big,
+                    "spent_paise": spent,
+                    # Past its limit with nothing said yet: the question is open.
+                    "ask": bool(limit and spent is not None and mark is None and day >= ASK_FROM and spent > limit.limit),
+                    "editable": limit is not None and first <= day <= last,
+                    # Away on a trip: that day's spending is the trip's.
+                    "trip": day in n.trip_days,
+                    # After this month ends: next month's budget, which isn't set yet.
+                    "next_month": day > n.period.end,
+                }
+            )
+        chosen = sum(1 for d in days if d["big"])
+        open_days = sum(1 for d in days if d["when"] != "past" and not d["big"] and not d["said_no"])
+        not_chosen = min(max(per_week - chosen, 0), open_days)
+        total = sum(d["limit_paise"] or 0 for d in days)
+        out.append(
+            {
+                "start": start.isoformat(),
+                "end": (start + timedelta(days=6)).isoformat(),
+                "days": days,
+                "big_days": chosen,
+                # The plan's bigger days this week that no day has been chosen for yet.
+                "big_days_not_chosen": not_chosen,
+                # What the week allows as chosen, and if the days not chosen yet are used too.
+                "limit_total_paise": total,
+                "up_to_paise": total + not_chosen * step,
+                "spent_paise": sum(d["spent_paise"] or 0 for d in days),
+            }
+        )
+    return {
+        "today": today.isoformat(),
+        "check_in_weekday": n.weekday,
+        "period": n.period.json(),
+        "plan": plan_json(plan) if plan else None,
+        "weeks": out,
+        "fit": fit_json(n, plan),
+        "status": status(s, user_id, today),
+    }
 
 
 def set_check_in_weekday(s: Session, user_id: int, weekday: int) -> None:

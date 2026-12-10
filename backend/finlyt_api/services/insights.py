@@ -19,7 +19,7 @@ from ..errors import ApiError
 from ..models import Account, BankTxn, Category, Expense, ExpensePayment
 from ..counterparty import display_name
 from ..timeutil import IST, ist_day_bounds, today_ist
-from . import activity, debts, planning, reports
+from . import activity, debts, periods, planning, reports
 from .expenses import expense_query
 
 
@@ -37,9 +37,10 @@ def _date(value: Any, default: date) -> date:
         raise ApiError(422, "bad_date", f"Dates look like 2026-11-05, not {value!r}") from e
 
 
-def _range(args: dict) -> tuple[date, date]:
+def _range(args: dict, s: Session, user_id: int) -> tuple[date, date]:
     today = today_ist()
-    start = _date(args.get("start_date"), today.replace(day=1))
+    # "This month" starts on the 1st, or on the day my salary came in if I log that.
+    start = _date(args.get("start_date"), periods.period_of(s, user_id, today).start)
     end = _date(args.get("end_date"), today)
     if end < start:
         start, end = end, start
@@ -55,7 +56,7 @@ def _names(s: Session, user_id: int) -> tuple[dict[int, str], dict[int, str]]:
 
 
 def spending_summary(s: Session, user_id: int, args: dict) -> dict:
-    start, end = _range(args)
+    start, end = _range(args, s, user_id)
     lo, hi = ist_day_bounds(start, end)
     cats, accts = _names(s, user_id)
     rows = s.execute(
@@ -94,7 +95,7 @@ def spending_summary(s: Session, user_id: int, args: dict) -> dict:
 
 
 def find_expenses(s: Session, user_id: int, args: dict) -> dict:
-    start, end = _range(args)
+    start, end = _range(args, s, user_id)
     lo, hi = ist_day_bounds(start, end)
     cats, accts = _names(s, user_id)
     q = expense_query(user_id).where(Expense.occurred_at >= lo, Expense.occurred_at < hi)
@@ -162,6 +163,8 @@ def budget(s: Session, user_id: int, args: dict) -> dict:
         "bigger_days_per_week": st["plan"]["big_days_per_week"] if st["plan"] else 0,
         "bigger_days_left_this_week": st["big_days_left"],
         "today_is_a_bigger_day": st["today_is_big_day"],
+        # Bigger days are the user's to choose; over the limit with no answer yet, the app is asking.
+        "asked_if_today_is_a_bigger_day": st["big_day_ask"] is not None,
         "limit_today_rupees": _r(st["today_limit_paise"]) if st["today_limit_paise"] is not None else None,
         "spent_today_rupees": _r(st["today_spent_paise"]),
         "left_today_rupees": _r(st["today_left_paise"]) if st["today_left_paise"] is not None else None,
@@ -180,7 +183,7 @@ def budget(s: Session, user_id: int, args: dict) -> dict:
 
 
 def bank_payments(s: Session, user_id: int, args: dict) -> dict:
-    start, end = _range(args)
+    start, end = _range(args, s, user_id)
     lo, hi = ist_day_bounds(start, end)
     _, accts = _names(s, user_id)
     q = select(BankTxn).where(BankTxn.user_id == user_id, BankTxn.occurred_at >= lo, BankTxn.occurred_at < hi)
@@ -230,7 +233,7 @@ def setup(s: Session, user_id: int, args: dict) -> dict:
 
 
 def month_report(s: Session, user_id: int, args: dict) -> dict:
-    return reports.for_model(reports.month_report(s, user_id, reports.parse_month(args.get("month"))))
+    return reports.for_model(reports.month_report(s, user_id, reports.parse_month(s, user_id, args.get("month"))))
 
 
 def money_in_and_out(s: Session, user_id: int, args: dict) -> dict:
@@ -251,7 +254,7 @@ class Tool:
 
 
 _DATES = {
-    "start_date": {"type": "string", "description": "First day, YYYY-MM-DD (IST). Default: the 1st of this month."},
+    "start_date": {"type": "string", "description": "First day, YYYY-MM-DD (IST). Default: the start of this month (its 1st, or my salary day if I log that)."},
     "end_date": {"type": "string", "description": "Last day, YYYY-MM-DD (IST), inclusive. Default: today."},
 }
 
@@ -265,6 +268,12 @@ def saving_plan(s: Session, user_id: int, args: dict) -> dict:
     from . import saving
 
     return reports.for_model(saving.saving_plan(s, user_id, today_ist()))
+
+
+def savings_total(s: Session, user_id: int, args: dict) -> dict:
+    from . import savings
+
+    return reports.for_model(savings.summary(s, user_id, today_ist()))
 
 
 TOOLS: list[Tool] = [
@@ -374,6 +383,14 @@ TOOLS: list[Tool] = [
         saving_plan,
     ),
     Tool(
+        "savings",
+        "The money I have saved in total (a running count I keep in Finlyt: what I started with, what I "
+        "said I saved from each month, and money added or taken out), with its entries. For 'how much "
+        "have I saved' and 'how are my savings going'.",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        savings_total,
+    ),
+    Tool(
         "categories_and_accounts",
         "My category names and accounts, and today's date.",
         {"type": "object", "properties": {}, "additionalProperties": False},
@@ -390,7 +407,15 @@ def call(s: Session, user_id: int, name: str, args: dict | None) -> dict:
     return tool.run(s, user_id, dict(args or {}))
 
 
-def week_hint() -> str:
+def week_hint(s: Session | None = None, user_id: int | None = None) -> str:
     today = today_ist()
     monday = today - timedelta(days=today.weekday())
-    return f"Today is {today.strftime('%A %Y-%m-%d')} (IST); this week started {monday.isoformat()}."
+    hint = f"Today is {today.strftime('%A %Y-%m-%d')} (IST); this week started {monday.isoformat()}."
+    if s is not None and user_id is not None:
+        p = periods.period_of(s, user_id, today)
+        if p.salary or p.start != today.replace(day=1):
+            hint += (
+                f" My month runs from the day my salary comes in: this month is {p.label}, {p.start.isoformat()} to "
+                f"{p.end.isoformat()}. \"This month\" means those days; last month ended the day before."
+            )
+    return hint

@@ -14,5 +14,6 @@ bp = Blueprint("reports", __name__)
 @bp.get("/reports/month")
 def month():
     """?month=YYYY-MM (default this month)."""
-    first = reports.parse_month(request.args.get("month"))
-    return reports.month_report(get_session(), current_user().id, first)
+    s, user_id = get_session(), current_user().id
+    first = reports.parse_month(s, user_id, request.args.get("month"))
+    return reports.month_report(s, user_id, first)

@@ -8,6 +8,7 @@ from ..db import get_session
 from ..errors import ApiError
 from ..models import Due, Expense, ExpensePayment, Settlement
 from ..schemas import DateRangeQuery
+from ..services import periods
 from ..timeutil import TZ_NAME, ist_day_bounds, today_ist
 from ..validation import parse_query
 
@@ -16,17 +17,18 @@ bp = Blueprint("stats", __name__)
 
 @bp.get("/stats")
 def stats():
-    """Totals for an IST date range (default: this month so far). Spend uses my share."""
+    """Totals for an IST date range (default: this month so far, from its 1st or from my salary
+    day). Spend uses my share."""
     q = parse_query(DateRangeQuery)
     today = today_ist()
-    first_day = q.from_ or today.replace(day=1)
+    user_id = current_user().id
+    s = get_session()
+    first_day = q.from_ or periods.period_of(s, user_id, today).start
     last_day = q.to or today
     if last_day < first_day:
         raise ApiError(422, "bad_range", "`to` is before `from`")
     start, end = ist_day_bounds(first_day, last_day)
 
-    user_id = current_user().id
-    s = get_session()
     in_range = (Expense.user_id == user_id, Expense.occurred_at >= start, Expense.occurred_at < end)
 
     spend, count = s.execute(

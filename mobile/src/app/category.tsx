@@ -9,7 +9,7 @@ import { ExpenseRow } from "@/components/expense-row";
 import { IconButton, SectionLabel, Txt } from "@/components/ui";
 import { dayHeading, isoDate } from "@/lib/dates";
 import { formatPaise } from "@/lib/money";
-import { useExpenses, useMeta } from "@/lib/queries";
+import { useExpenses, useMeta, useMonthReport } from "@/lib/queries";
 import { useTheme } from "@/lib/theme";
 import type { Expense } from "@/lib/types";
 
@@ -18,10 +18,12 @@ export default function CategoryMonth() {
   const { colors } = useTheme();
   const meta = useMeta();
   const [y, m] = (month ?? "").split("-").map(Number);
-  const first = `${month}-01`;
+  // The month's own days: from its 1st, or from the salary day (the report knows which).
+  const report = useMonthReport(month);
   const lastDay = new Date(y, m, 0);
   const today = new Date();
-  const last = isoDate(lastDay < today ? lastDay : today);
+  const first = report.data?.first_day ?? `${month}-01`;
+  const last = report.data?.last_day ?? isoDate(lastDay < today ? lastDay : today);
   const list = useExpenses({ from: first, to: last, category_id: Number(category_id), limit: 200 });
   const accounts = new Map((meta.data?.accounts ?? []).map((a) => [a.id, a]));
   const categories = new Map((meta.data?.categories ?? []).map((c) => [c.id, c]));

@@ -69,17 +69,20 @@ function Tile({ label, onPress, children }: { label: string; onPress: () => void
 /** This month and money owed, side by side. */
 export function SummaryTiles({
   monthPaise,
+  monthLabel,
   budgetPaise,
   owedToMePaise,
   iOwePaise,
 }: {
   monthPaise: number;
+  /** The month's name when it isn't the calendar's (a salary month). */
+  monthLabel?: string;
   budgetPaise: number | null;
   owedToMePaise: number;
   iOwePaise: number;
 }) {
   const over = budgetPaise ? monthPaise - budgetPaise : 0;
-  const month = new Date().toLocaleDateString("en-IN", { month: "long" });
+  const month = monthLabel ?? new Date().toLocaleDateString("en-IN", { month: "long" });
   return (
     <View className="mt-6 flex-row gap-3">
       <Tile label={`Spent in ${month}`} onPress={() => router.push("/report")}>

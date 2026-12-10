@@ -1,6 +1,7 @@
 // First run after signing in, one thing at a time: how Finlyt works in three lines, a practice
 // box where you log one expense to see what happens (nothing is saved; the "check before saving"
 // choice sits under it, where it now means something), reminder times, importing from an AI chat,
+// your savings (what you have, your income, the share to save, what it's for; all optional),
 // and the weekly planning check-in (day and time). Each step has one main button at the bottom,
 // in reach of a thumb. Finishing starts the guided tour of the real app (lib/tour).
 import { router, useLocalSearchParams } from "expo-router";
@@ -16,6 +17,7 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react-native";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -26,7 +28,8 @@ import { CategoryBadge } from "@/components/category-icon";
 import { CoinHero, PlanPreview, ReminderPreview } from "@/components/hero-art";
 import { ReminderEditor } from "@/components/reminder-editor";
 import { formatClock, TimePickerSheet } from "@/components/time-picker";
-import { Button, Icon, IconButton, Row, Screen, SwitchRow, Txt } from "@/components/ui";
+import { Button, Chip, Field, Icon, IconButton, Row, Screen, SwitchRow, Txt } from "@/components/ui";
+import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { importGate } from "@/lib/import-gate";
 import {
@@ -45,7 +48,7 @@ import { usePrefs } from "@/lib/prefs";
 import { BRAND, fonts, useTheme, WHITE } from "@/lib/theme";
 import { tour, TOUR_VERSION } from "@/lib/tour";
 
-type Step = "welcome" | "try" | "checkins" | "import" | "plan";
+type Step = "welcome" | "try" | "checkins" | "import" | "saving" | "plan";
 
 /** Wraps a piece of a step so it slides in after the ones before it. */
 function In({ i, children }: { i: number; children: ReactNode }) {
@@ -65,6 +68,30 @@ function Lead({ children }: { children: ReactNode }) {
     <Txt tone="muted" className="mt-2.5 text-base" style={{ lineHeight: 24 }}>
       {children}
     </Txt>
+  );
+}
+
+const SAVING_FOR = ["An emergency fund", "A big purchase", "A trip", "Paying off a loan", "Just building it up"];
+
+/** A ₹ amount box for the savings step. */
+function MoneyBox({ value, onChange, label, placeholder }: { value: string; onChange: (v: string) => void; label: string; placeholder: string }) {
+  const { colors } = useTheme();
+  return (
+    <View className="mt-3 h-14 flex-row items-center rounded-2xl bg-surface px-4">
+      <Txt weight="semibold" className="text-xl">
+        ₹
+      </Txt>
+      <TextInput
+        value={value}
+        onChangeText={(v) => onChange(v.replace(/[^\d]/g, "").slice(0, 10))}
+        keyboardType="number-pad"
+        placeholder={placeholder}
+        placeholderTextColor={colors.faint}
+        accessibilityLabel={label}
+        className="ml-1 flex-1 py-0 text-xl text-fg"
+        style={{ fontFamily: fonts.semibold }}
+      />
+    </View>
   );
 }
 
@@ -231,7 +258,8 @@ export default function Onboarding() {
   const insets = useSafeAreaInsets();
   const prefs = usePrefs();
   const { user } = useAuth();
-  const steps: Step[] = ["welcome", "try", "checkins", "import", "plan"];
+  const queryClient = useQueryClient();
+  const steps: Step[] = ["welcome", "try", "checkins", "import", "saving", "plan"];
   const { step: startAt } = useLocalSearchParams<{ step?: string }>();
   const [index, setIndex] = useState(() => Math.max(steps.indexOf(startAt as Step), 0));
   const [times, setTimes] = useState<ReminderTime[]>(DEFAULT_REMINDERS);
@@ -241,6 +269,13 @@ export default function Onboarding() {
   const [checkIn, setCheckIn] = useState<CheckIn>(DEFAULT_CHECK_IN);
   const [pickingCheckIn, setPickingCheckIn] = useState(false);
   const [pickRound, setPickRound] = useState(0);
+  // The savings step: every answer is optional, and only what's filled in is saved.
+  const [savedSoFar, setSavedSoFar] = useState("");
+  const [takeHome, setTakeHome] = useState("");
+  const [percent, setPercent] = useState<number | null>(null);
+  const [savingFor, setSavingFor] = useState<string[]>([]);
+  const [savingForOwn, setSavingForOwn] = useState("");
+  const [savingError, setSavingError] = useState<string | null>(null);
   const step = steps[index];
   const firstName = user?.name?.split(" ")[0];
 
@@ -256,6 +291,27 @@ export default function Onboarding() {
       prefs.update({ reviewBeforeSave: review, onboarded: true, tourVersion: TOUR_VERSION });
       // Then the tour of the real app, once Home is up; it goes on to the planning chat if they asked.
       setTimeout(() => tour.start({ from: "onboarding", thenPlan }), 700);
+    }
+  }
+
+  /** Saves the savings step's answers (the ones given), then moves on. */
+  async function saveSavings() {
+    const had = savedSoFar === "" ? null : parseInt(savedSoFar, 10) || 0;
+    const income = parseInt(takeHome, 10) || 0;
+    const plans = [...savingFor, savingForOwn.trim()].filter(Boolean);
+    setBusy(true);
+    setSavingError(null);
+    try {
+      if (income > 0) await api("/api/memory/income", { method: "PUT", body: { monthly_income_paise: income * 100 } });
+      if (percent) await api("/api/saving", { method: "PUT", body: { target_paise: null, percent } });
+      if (had !== null) await api("/api/savings/start", { method: "PUT", body: { amount_paise: had * 100 } });
+      if (plans.length) await api("/api/memory/notes", { method: "POST", body: { text: `I'm saving for: ${plans.join(", ")}`.slice(0, 300) } });
+      for (const key of ["memory", "saving", "savings", "plan"]) void queryClient.invalidateQueries({ queryKey: [key] });
+      next();
+    } catch (e) {
+      setSavingError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -452,6 +508,81 @@ export default function Onboarding() {
           }}
         />
         <Button label="Skip, I don't have one" variant="ghost" onPress={next} />
+      </View>
+    );
+  } else if (step === "saving") {
+    const income = parseInt(takeHome, 10) || 0;
+    const answered = savedSoFar !== "" || income > 0 || percent !== null || savingFor.length > 0 || savingForOwn.trim() !== "";
+    body = (
+      <>
+        <In i={0}>
+          <Title>Your savings</Title>
+        </In>
+        <In i={1}>
+          <Lead>
+            Finlyt keeps a count of what you&apos;ve saved and asks, once each month is over, what went to savings
+            from it. Answer what you like; you can change all of it later.
+          </Lead>
+        </In>
+        <In i={2}>
+          <Txt weight="semibold" className="mt-6">
+            How much have you saved so far?
+          </Txt>
+          <MoneyBox value={savedSoFar} onChange={setSavedSoFar} label="Money saved so far" placeholder="0 if you're starting now" />
+        </In>
+        <In i={3}>
+          <Txt weight="semibold" className="mt-6">
+            What do you take home a month?
+          </Txt>
+          <MoneyBox value={takeHome} onChange={setTakeHome} label="Monthly take-home income" placeholder="After tax" />
+        </In>
+        <In i={4}>
+          <Txt weight="semibold" className="mt-6">
+            How much of it should go to saving?
+          </Txt>
+          <View className="mt-3 flex-row flex-wrap">
+            {[10, 20, 30, 40, 50].map((pc) => (
+              <Chip
+                key={pc}
+                label={income > 0 ? `${pc}% · ${formatPaise(Math.floor((income * pc) / 100 / 100) * 10000)}` : `${pc}%`}
+                selected={percent === pc}
+                onPress={() => setPercent(percent === pc ? null : pc)}
+              />
+            ))}
+          </View>
+          {percent && !income ? (
+            <Txt tone="muted" className="text-sm">
+              Add your take-home above and Finlyt works out the amount.
+            </Txt>
+          ) : null}
+        </In>
+        <In i={5}>
+          <Txt weight="semibold" className="mt-5">
+            What are you saving for?
+          </Txt>
+          <View className="mt-3 flex-row flex-wrap">
+            {SAVING_FOR.map((what) => (
+              <Chip
+                key={what}
+                label={what}
+                selected={savingFor.includes(what)}
+                onPress={() => setSavingFor(savingFor.includes(what) ? savingFor.filter((w) => w !== what) : [...savingFor, what])}
+              />
+            ))}
+          </View>
+          <Field value={savingForOwn} onChangeText={setSavingForOwn} placeholder="Something else, in your words" maxLength={120} className="mt-1" />
+          {savingError ? (
+            <Txt tone="danger" className="mt-2 text-sm">
+              {savingError}
+            </Txt>
+          ) : null}
+        </In>
+      </>
+    );
+    actions = (
+      <View className="gap-3">
+        <Button label="Continue" onPress={() => void saveSavings()} loading={busy} disabled={!answered} />
+        <Button label="Skip for now" variant="ghost" onPress={next} disabled={busy} />
       </View>
     );
   } else {

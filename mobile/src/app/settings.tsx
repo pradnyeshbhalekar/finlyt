@@ -4,6 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import Constants from "expo-constants";
 import { router } from "expo-router";
 import {
+  Banknote,
+  Coins,
   Bell,
   BookOpen,
   BookmarkCheck,
@@ -117,6 +119,13 @@ export default function Settings() {
       <Group>
         <GroupItem first icon={ChartColumn} title="This month's report" onPress={() => router.push("/report")} />
         <GroupItem icon={PiggyBank} title="Saving plan" onPress={() => router.push("/saving")} />
+        <GroupItem icon={Coins} title="Money saved" subtitle="The total you have saved so far" onPress={() => router.push("/savings")} />
+        <GroupItem
+          icon={Banknote}
+          title="Salary month"
+          subtitle="Start each month on the day your salary comes in"
+          onPress={() => router.push("/salary-month")}
+        />
         <GroupItem icon={Target} title="Savings goals" onPress={() => router.push("/goals")} />
         <GroupItem icon={Repeat} title="Small habits" onPress={() => router.push("/habits")} />
         <GroupItem icon={BookmarkCheck} title="What Finlyt remembers" onPress={() => router.push("/memory")} />

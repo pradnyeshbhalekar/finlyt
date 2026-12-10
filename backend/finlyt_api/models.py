@@ -316,16 +316,36 @@ class Budget(Base):
     user_id: Mapped[int] = _owner()
     month: Mapped[date] = mapped_column(Date)
     amount_paise: Mapped[int] = mapped_column(BigInteger)
+    # What I said the part of the budget my limits don't use is for: "cushion" (kept for
+    # surprises). None: not said yet, so Finlyt asks.
+    spare_for: Mapped[str | None] = mapped_column(String(12))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
+
+
+class PayDay(Base):
+    """The day my salary came in, which starts the month it pays for (`month`, the 1st of it).
+
+    With one logged, Finlyt's month for me runs from that day to the day before the next salary,
+    not from the 1st: budgets and planned items stay stored under `month`. See services/periods.py.
+    """
+
+    __tablename__ = "pay_days"
+    __table_args__ = (UniqueConstraint("user_id", "month", name="uq_pay_days_user_id_month"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = _owner()
+    month: Mapped[date] = mapped_column(Date)
+    day: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime] = _created()
 
 
 class SpendingPlan(Base):
     """What a check-in with Finlyt agreed: limits for everyday spending from `starts_on`.
 
     `daily_limit_paise` is the usual day. Optionally a few bigger days a week get a higher limit
-    (`big_day_limit_paise`, `big_days_per_week`): a day that goes past the usual limit uses one up,
-    while that week has some left. The plan in effect on a day is the latest one that started on
+    (`big_day_limit_paise`, `big_days_per_week`). Which days those are is mine to say (`PlanDay`):
+    chosen ahead, or by answering when a day goes past the usual limit. The plan in effect on a day is the latest one that started on
     or before it. Money not spent under a day's limit is kept aside for unplanned things (the
     buffer), not added to later days.
     """
@@ -344,6 +364,30 @@ class SpendingPlan(Base):
     big_day_limit_paise: Mapped[int | None] = mapped_column(BigInteger)
     big_days_per_week: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
     notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class PlanDay(Base):
+    """What I said about one day: a bigger day (`big`), chosen ahead or by answering "yes" when
+    Finlyt asked after the day went past its usual limit; or not one (`big` false: I answered
+    "no", so the day stays a usual day and Finlyt doesn't ask again).
+
+    A bigger day gets the plan's bigger-day limit, or `limit_paise` if I gave that day its own.
+    A day with no row is a usual day. Finlyt never makes a day a bigger day by itself.
+    """
+
+    __tablename__ = "plan_days"
+    __table_args__ = (
+        UniqueConstraint("user_id", "day", name="uq_plan_days_user_id_day"),
+        CheckConstraint("limit_paise IS NULL OR limit_paise > 0", name="limit_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = _owner()
+    day: Mapped[date] = mapped_column(Date)
+    big: Mapped[bool] = mapped_column(Boolean)
+    limit_paise: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -449,7 +493,34 @@ class MoneyProfile(Base):
     income_note: Mapped[str | None] = mapped_column(String(200))
     # How much I mean to save a month. None: follow Finlyt's suggestion (services/saving.py).
     saving_target_paise: Mapped[int | None] = mapped_column(BigInteger)
+    # Or a share of my take-home income, in percent (used when no amount is set).
+    saving_percent: Mapped[int | None] = mapped_column(SmallInteger)
     updated_at: Mapped[datetime] = _updated()
+
+
+class SavingsEntry(Base):
+    """Money in my savings, as a running count (services/savings.py).
+
+    `start`: what I already had when I told Finlyt (one per user). `month`: what I said went to
+    savings from a month, when Finlyt asked (one per `month`; 0 means none did). `add` and
+    `take_out`: by hand. `amount_paise` is signed: a take-out is negative.
+    """
+
+    __tablename__ = "savings_entries"
+    __table_args__ = (
+        CheckConstraint(one_of("kind", ("start", "month", "add", "take_out")), name="kind"),
+        UniqueConstraint("user_id", "month", name="uq_savings_entries_user_id_month"),
+        Index("ix_savings_entries_user_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = _owner()
+    kind: Mapped[str] = mapped_column(String(8))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    month: Mapped[date | None] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(String(200))
+    happened_on: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime] = _created()
 
 
 class Commitment(Base):

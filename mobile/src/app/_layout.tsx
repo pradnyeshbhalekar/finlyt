@@ -165,6 +165,8 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="goal/[id]" options={{ ...header, title: "Goal" }} />
         <Stack.Screen name="habits" options={{ ...header, title: "Small habits" }} />
         <Stack.Screen name="saving" options={{ ...header, title: "Saving plan" }} />
+        <Stack.Screen name="salary-month" options={{ ...header, title: "Salary month" }} />
+        <Stack.Screen name="savings" options={{ ...header, title: "Money saved" }} />
         <Stack.Screen name="settings" options={{ ...header, title: "Settings" }} />
         <Stack.Screen name="accounts" options={{ ...header, title: "Your accounts" }} />
         <Stack.Screen name="people" options={{ ...header, title: "People" }} />
@@ -180,6 +182,7 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
           }}
         />
         <Stack.Screen name="plan/chat" options={{ ...header, title: "Check-in" }} />
+        <Stack.Screen name="plan/weeks" options={{ ...header, title: "Your weeks" }} />
         <Stack.Screen name="trip/chat" options={{ ...header, title: "Trip budget" }} />
         <Stack.Screen name="trip/[id]" options={{ ...header, title: "Trip" }} />
         <Stack.Screen name="log/review" options={{ ...header, title: "Check entries" }} />

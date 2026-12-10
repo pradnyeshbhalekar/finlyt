@@ -2,11 +2,12 @@
 // the bigger spends set aside, and the Sunday check-in. Talk to Finlyt to make or change it, or
 // change the budget, the limits and what's set aside here directly (components/plan-edit.tsx).
 import { router } from "expo-router";
-import { BookmarkCheck, CalendarClock, ChartColumn, Check, ChevronRight, Gauge, Luggage, MessagesSquare, PiggyBank, Plus, Repeat, Target, Wallet } from "lucide-react-native";
+import { BookmarkCheck, CalendarClock, CalendarRange, ChartColumn, Check, ChevronRight, Gauge, Luggage, MessagesSquare, PiggyBank, Plus, Repeat, ShieldCheck, Target, Wallet } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
+import { BigDayAsk } from "@/components/big-day-ask";
 import { Coin } from "@/components/brand";
 import { habitIcon } from "@/components/habit-sheet";
 import { CategoryBadge } from "@/components/category-icon";
@@ -14,8 +15,8 @@ import { Group, GroupItem, GroupLabel } from "@/components/group";
 import { BudgetSheet, LimitsSheet, PlannedItemSheet, shortDate } from "@/components/plan-edit";
 import { TourTarget } from "@/components/tour";
 import { formatClock, TimePickerSheet } from "@/components/time-picker";
-import { Button, Icon, Sheet, Txt } from "@/components/ui";
-import { useDeletePlannedItem, type EditablePlanStatus } from "@/lib/edit-plan";
+import { Button, Chip, Icon, Sheet, Txt } from "@/components/ui";
+import { useDeletePlannedItem, useSetSpareFor, type EditablePlanStatus } from "@/lib/edit-plan";
 import { formatPaise } from "@/lib/money";
 import { DEFAULT_CHECK_IN, getCheckIn, saveCheckIn, WEEKDAYS, type CheckIn, type ReminderTime } from "@/lib/notifications";
 import { goalNote } from "@/lib/goals";
@@ -85,6 +86,9 @@ export default function PlanOverview() {
   const [picking, setPicking] = useState(false);
   const [round, setRound] = useState(0);
   const [sheet, setSheet] = useState<"limits" | "buffer" | "budget" | null>(null);
+  // The budget sheet opened with an amount to offer (the budget without its spare).
+  const [budgetStart, setBudgetStart] = useState<number | null>(null);
+  const setSpareFor = useSetSpareFor();
   // The set-aside item open in its sheet, or "new" to add one.
   const [item, setItem] = useState<PlannedItem | "new" | null>(null);
   const removeItem = useDeletePlannedItem();
@@ -243,7 +247,15 @@ export default function PlanOverview() {
   );
   const editSheets = st ? (
     <>
-      <BudgetSheet visible={sheet === "budget"} onClose={() => setSheet(null)} st={st} />
+      <BudgetSheet
+        visible={sheet === "budget"}
+        onClose={() => {
+          setSheet(null);
+          setBudgetStart(null);
+        }}
+        st={st}
+        start={budgetStart}
+      />
       <LimitsSheet visible={sheet === "limits"} onClose={() => setSheet(null)} st={st} />
       <PlannedItemSheet
         visible={item !== null}
@@ -324,6 +336,8 @@ export default function PlanOverview() {
   const left = st.today_left_paise ?? 0;
   const buffer = st.buffer_paise;
   const fit = st.fit;
+  // Budget the limits and set-aside items leave unused by the month's end: asked about from ₹500 up.
+  const spare = fit && fit.spare_paise >= 50000 ? fit.spare_paise : null;
 
   return (
     <View className="flex-1 bg-bg">
@@ -360,6 +374,7 @@ export default function PlanOverview() {
                 </Txt>
               ) : null}
             </Pressable>
+            <BigDayAsk />
           </Animated.View>
         ) : null}
 
@@ -417,7 +432,63 @@ export default function PlanOverview() {
               }
               onPress={() => setSheet("limits")}
             />
+            {st.plan ? (
+              <GroupItem
+                icon={CalendarRange}
+                title="This week and the next ones"
+                subtitle="Each day's limit. Choose your bigger days"
+                onPress={() => router.push("/plan/weeks")}
+              />
+            ) : null}
+            {spare != null && st.spare_for === "cushion" ? (
+              <GroupItem
+                icon={ShieldCheck}
+                title="Cushion"
+                subtitle="Budget your limits don't use, kept for surprises. Tap to decide again"
+                trailing={<Txt weight="semibold">{formatPaise(spare)}</Txt>}
+                onPress={() => setSpareFor.mutate(null)}
+              />
+            ) : null}
+            {st.outside_budget_paise != null && st.outside_budget_paise > 0 ? (
+              <GroupItem
+                icon={PiggyBank}
+                title="Outside the budget"
+                subtitle={`The rest of your ${formatPaise(st.income_paise ?? 0)} take-home: what you save`}
+                trailing={<Txt weight="semibold">{formatPaise(st.outside_budget_paise)}</Txt>}
+                onPress={() => router.push("/saving")}
+              />
+            ) : null}
           </Group>
+          {spare != null && st.spare_for == null ? (
+            <View className="mt-3 rounded-3xl border border-line px-4 py-3">
+              <Txt weight="semibold" className="text-sm">
+                {formatPaise(spare)} of your budget isn&apos;t planned for anything. What is it for?
+              </Txt>
+              <Txt tone="muted" className="mt-0.5 text-xs">
+                Your limits and what&apos;s set aside use {formatPaise(budget - spare)} of the {formatPaise(budget)} by the end
+                of {month}.
+              </Txt>
+              <View className="mt-3 flex-row flex-wrap">
+                <Chip label="Keep it as a cushion" selected={false} onPress={() => setSpareFor.mutate("cushion")} />
+                <Chip
+                  label="Add it to saving"
+                  selected={false}
+                  onPress={() => {
+                    // Only offered: the budget sheet opens with the smaller budget, nothing is saved yet.
+                    setBudgetStart(Math.max(Math.floor((budget - spare) / 10000) * 10000, 10000));
+                    setSheet("budget");
+                  }}
+                />
+                <Chip label="Set it aside for something" selected={false} onPress={() => setItem("new")} />
+                <Chip label="Raise my daily limits" selected={false} onPress={() => setSheet("limits")} />
+              </View>
+              {setSpareFor.error ? (
+                <Txt tone="danger" className="text-xs">
+                  {setSpareFor.error.message}
+                </Txt>
+              ) : null}
+            </View>
+          ) : null}
           {fit && fit.spare_paise < 0 ? (
             <Txt tone="warn" className="mt-2 px-1 text-sm leading-5">
               {fit.room_paise <= 0

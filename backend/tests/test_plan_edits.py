@@ -61,7 +61,7 @@ def test_budget_by_hand_and_whether_the_limits_fit(client, me, monkeypatch):
     assert st["plan"] is None
 
     st = client.put("/api/plan/limits", json={"daily_limit_paise": 500_00}).get_json()
-    assert st["fit"] == {"room_paise": 20000_00, "projected_paise": 5500_00, "spare_paise": 14500_00}
+    assert st["fit"] == {"room_paise": 20000_00, "projected_paise": 5500_00, "spare_paise": 14500_00, "chosen_extra_paise": 0}
 
     # Setting ₹18,000 aside leaves ₹2,000: the limits no longer fit, and nothing else moved.
     st = add_item(client, description="Rent", amount_paise=18000_00, category_id=me["cat"]["Rent"])

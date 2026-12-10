@@ -14,6 +14,7 @@ from ..errors import ApiError
 from ..models import Goal, GoalDeposit
 from ..money import rupees
 from ..timeutil import ensure_aware, ist_day_bounds, now_utc, to_ist_iso, today_ist
+from . import periods
 
 
 def months_until(today: date, due: date) -> int:
@@ -37,7 +38,7 @@ def goal_json(s: Session, g: Goal, *, deposits: bool = False) -> dict[str, Any]:
     if months and left:
         monthly = -(-left // months)  # what's left, spread over the months to go
         monthly = -(-monthly // 1000) * 1000  # rounded up to ₹10
-    lo, hi = ist_day_bounds(today.replace(day=1), today)
+    lo, hi = ist_day_bounds(periods.period_of(s, g.user_id, today).start, today)
     this_month = sum(d.amount_paise for d in g.deposits if lo <= d.created_at < hi)
     out = {
         "id": g.id,

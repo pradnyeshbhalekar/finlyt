@@ -2,13 +2,13 @@
 // the limits from today, planned items, commitments, the income and its note, memory notes, and a
 // habit's name and goal. The check-in chat stays the guided way; these change one thing at a time
 // and never move another number to make it fit (the server's `fit` says whether it does).
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { scheduleWidgetRefresh } from "@/widgets/refresh";
 
 import { api } from "./api";
 import { setAsideLeft, type Limits } from "./plan-maths";
-import type { Commitment, Habits, MoneyMemory, PlannedItem, PlanStatus } from "./types";
+import type { Commitment, Habits, MoneyMemory, PlannedItem, PlanStatus, PlanWeeks } from "./types";
 
 /** Whether the limits fit what the budget leaves, from the start of today to the month's end. */
 export type PlanFit = {
@@ -63,6 +63,7 @@ function usePlanChange<T>(request: (arg: T) => Promise<EditablePlanStatus>) {
     mutationFn: request,
     onSuccess: (status) => {
       queryClient.setQueryData(["plan"], status);
+      void queryClient.invalidateQueries({ queryKey: ["plan", "weeks"] });
       // The saving plan and the month report read the budget and the limits.
       void queryClient.invalidateQueries({ queryKey: ["saving"] });
       void queryClient.invalidateQueries({ queryKey: ["report"] });
@@ -77,11 +78,40 @@ export function useSetBudget() {
   );
 }
 
+/** What the part of the budget the limits don't use is for; null to be asked again. */
+export function useSetSpareFor() {
+  return usePlanChange((spare_for: "cushion" | null) => api<EditablePlanStatus>("/api/plan/spare", { method: "PUT", body: { spare_for } }));
+}
+
 /** From today: earlier days keep the limits they had. */
 export function useSetLimits() {
   return usePlanChange((limits: { daily_limit_paise: number; big_day_limit_paise: number | null; big_days_per_week: number }) =>
     api<EditablePlanStatus>("/api/plan/limits", { method: "PUT", body: limits }),
   );
+}
+
+/** This week and the ones after it, day by day. (Refetched with everything under "plan".) */
+export function usePlanWeeks() {
+  return useQuery({ queryKey: ["plan", "weeks"], queryFn: () => api<PlanWeeks>("/api/plan/weeks"), retry: false });
+}
+
+/**
+ * Say a day (YYYY-MM-DD) is a bigger day, with the plan's bigger limit or one of its own, or that
+ * it isn't: today or a past day then stays over its limit and isn't asked about again.
+ */
+export function useSetPlanDay() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ day, big, limit_paise = null }: { day: string; big: boolean; limit_paise?: number | null }) =>
+      api<PlanWeeks>(`/api/plan/days/${day}`, { method: "PUT", body: { big, limit_paise } }),
+    onSuccess: (weeks) => {
+      queryClient.setQueryData(["plan", "weeks"], weeks);
+      queryClient.setQueryData(["plan"], weeks.status);
+      void queryClient.invalidateQueries({ queryKey: ["saving"] });
+      void queryClient.invalidateQueries({ queryKey: ["report"] });
+      scheduleWidgetRefresh();
+    },
+  });
 }
 
 export function useAddPlannedItem() {

@@ -861,7 +861,7 @@ def resolve(s: Session, user_id: int, today: date, g) -> dict[str, Any] | None:
     n = planning.load_month(s, user_id, today)
     available = n.available()
     month = None
-    if available is not None and planning.month_start(starts) == planning.month_start(today):
+    if available is not None and n.period.start <= starts <= n.period.end:
         month = {"available_paise": available, "left_after_paise": available - (total - paid)}
         if total - paid > available:
             issues.append(

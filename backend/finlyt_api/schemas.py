@@ -393,6 +393,8 @@ class SavingTargetIn(_In):
     """My own monthly saving target, or null to follow Finlyt's suggestion."""
 
     target_paise: int | None = Field(gt=0)
+    # With no amount: this share of my take-home income, in percent.
+    percent: int | None = Field(default=None, ge=1, le=90)
 
 
 TripKind = Literal[

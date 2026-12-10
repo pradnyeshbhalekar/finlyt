@@ -9,6 +9,7 @@ import { Pressable, View } from "react-native";
 import Animated, { LinearTransition } from "react-native-reanimated";
 
 import { formatPaise } from "@/lib/money";
+import { usePlan } from "@/lib/queries";
 import {
   everydayLeft,
   projected,
@@ -152,7 +153,9 @@ export function PlanCard({
   saving: boolean;
   onUse: (plan: ProposedPlan) => void;
 }) {
-  const month = new Date().toLocaleDateString("en-IN", { month: "long" });
+  // The month's name follows the salary month, when there is one.
+  const status = usePlan();
+  const month = status.data?.period?.label ?? new Date().toLocaleDateString("en-IN", { month: "long" });
   const days = plan.days_left;
   const [budget, setBudget] = useState(plan.monthly_budget_paise);
   const [editBudget, setEditBudget] = useState(false);

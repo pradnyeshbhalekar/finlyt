@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ..errors import ApiError
 from ..models import Budget, Expense, MoneyProfile
 from ..timeutil import ist_day_bounds
-from . import goals, habits, memory, planning, reports
+from . import goals, habits, memory, periods, reports, savings
 
 SHARE = 5  # one fifth: save 20% of what's left after commitments
 
@@ -34,19 +34,25 @@ def target(s: Session, user_id: int, after_commitments: int | None) -> tuple[int
     p = memory.get_profile(s, user_id)
     if p is not None and p.saving_target_paise is not None:
         return p.saving_target_paise, True
+    if p is not None and p.saving_percent and p.monthly_income_paise:
+        # My own share of my take-home income, rounded down to ₹100.
+        return p.monthly_income_paise * p.saving_percent // 100 // 100_00 * 100_00, True
     return suggested(after_commitments), False
 
 
-def set_target(s: Session, user_id: int, paise: int | None) -> None:
+def set_target(s: Session, user_id: int, paise: int | None, percent: int | None = None) -> None:
+    """My own target: an amount, or a percentage of my take-home income (which follows my income
+    when it changes). Neither: back to Finlyt's suggestion."""
     if paise is not None and paise <= 0:
         raise ApiError(422, "bad_target", "A saving target has to be more than zero")
     p = memory.get_profile(s, user_id)
     if p is None:
-        if paise is None:
+        if paise is None and percent is None:
             return
         p = MoneyProfile(user_id=user_id)
         s.add(p)
     p.saving_target_paise = paise
+    p.saving_percent = percent if paise is None else None
     s.flush()
 
 
@@ -77,8 +83,10 @@ def saving_plan(s: Session, user_id: int, today: date) -> dict[str, Any]:
     committed = profile["committed_paise"]
     after = profile["after_commitments_paise"]
     goal, is_set = target(s, user_id, after)
+    saved_profile = memory.get_profile(s, user_id)
 
-    first = planning.month_start(today)
+    period = periods.period_of(s, user_id, today)
+    first = period.key
     budget = s.scalar(select(Budget.amount_paise).where(Budget.user_id == user_id, Budget.month == first))
     _, usual_total, months = reports._usual(s, user_id, first)
     if budget:
@@ -98,8 +106,8 @@ def saving_plan(s: Session, user_id: int, today: date) -> dict[str, Any]:
     watched = [i for i in found["items"] if habits._counts(i)]
     top = watched[0] if watched else None
 
-    last = planning.month_end(today)
-    lo, hi = ist_day_bounds(first, today)
+    last = period.end
+    lo, hi = ist_day_bounds(period.start, today)
     spent = int(
         s.scalar(
             select(func.coalesce(func.sum(Expense.my_share_paise), 0)).where(
@@ -117,6 +125,10 @@ def saving_plan(s: Session, user_id: int, today: date) -> dict[str, Any]:
         "suggested_paise": suggested(after),
         "target_paise": goal,
         "target_is_set": is_set,
+        # Set as a share of take-home income (null: an amount, or the suggestion).
+        "target_percent": saved_profile.saving_percent if saved_profile and saved_profile.saving_target_paise is None else None,
+        # The running count of what I have saved (services/savings.py).
+        "saved_total_paise": savings.total(s, user_id),
         "spending_paise": spending,
         "spending_basis": basis,
         "usual_months": months,

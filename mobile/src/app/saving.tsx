@@ -2,7 +2,7 @@
 // (from what it remembers); you can set your own. The screen checks it against what you usually
 // spend (or this month's budget), what your goals need, what small habits cost, and this month.
 import { router } from "expo-router";
-import { BookmarkCheck, Pencil, Repeat, Target } from "lucide-react-native";
+import { BookmarkCheck, Landmark, Pencil, Repeat, Target } from "lucide-react-native";
 import { useState } from "react";
 import { ActivityIndicator, ScrollView, TextInput, View } from "react-native";
 
@@ -10,13 +10,15 @@ import { Coin } from "@/components/brand";
 import { Group, GroupItem, GroupLabel } from "@/components/group";
 import { IncomeSheet } from "@/components/income-sheet";
 import { BudgetSheet } from "@/components/plan-edit";
-import { Button, Field, Sheet, Txt } from "@/components/ui";
+import { Button, Chip, Field, Sheet, Txt } from "@/components/ui";
 import { useSaveIncome, type EditablePlanStatus } from "@/lib/edit-plan";
 import { formatPaise } from "@/lib/money";
 import { useMemory, usePlan, useSavingPlan, useSetSavingTarget } from "@/lib/queries";
 import { fonts, useTheme } from "@/lib/theme";
 
-function RupeeInput({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+const PERCENTS = [10, 20, 30, 40, 50];
+
+function RupeeInput({ value, onChange, label, autoFocus = true }: { value: string; onChange: (v: string) => void; label: string; autoFocus?: boolean }) {
   return (
     <View className="mt-4 h-14 flex-row items-center rounded-2xl bg-surface px-4">
       <Txt weight="semibold" className="text-2xl">
@@ -26,7 +28,7 @@ function RupeeInput({ value, onChange, label }: { value: string; onChange: (v: s
         value={value}
         onChangeText={(v) => onChange(v.replace(/[^\d]/g, ""))}
         keyboardType="number-pad"
-        autoFocus
+        autoFocus={autoFocus}
         accessibilityLabel={label}
         className="ml-1 flex-1 py-0 text-2xl text-fg"
         style={{ fontFamily: fonts.semibold }}
@@ -102,7 +104,7 @@ export default function SavingScreen() {
     }
   }
 
-  async function saveTarget(paise: number | null) {
+  async function saveTarget(paise: number | null | { percent: number }) {
     setError(null);
     try {
       await setTarget.mutateAsync(paise);
@@ -156,7 +158,7 @@ export default function SavingScreen() {
       ? Math.floor((p.spending_paise - p.short_paise) / 100) * 100
       : null;
   const fitBudget = st && lowered != null && lowered > p.month.spent_paise ? lowered : null;
-  const month = new Date().toLocaleDateString("en-IN", { month: "long" });
+  const month = st?.period?.label ?? new Date().toLocaleDateString("en-IN", { month: "long" });
   const spendingLabel = p.spending_basis === "budget" ? `${month} budget` : "Usual spending and commitments";
 
   return (
@@ -169,9 +171,11 @@ export default function SavingScreen() {
           {formatPaise(target)}
         </Txt>
         <Txt tone="muted" className="text-sm">
-          {p.target_is_set
-            ? `Your own target · 20% would be ${formatPaise(p.suggested_paise ?? 0)}`
-            : "20% of what's left after commitments"}
+          {p.target_percent
+            ? `${p.target_percent}% of your take-home income`
+            : p.target_is_set
+              ? `Your own target · 20% would be ${formatPaise(p.suggested_paise ?? 0)}`
+              : "20% of what's left after commitments"}
         </Txt>
         <Button
           label="Change it"
@@ -221,6 +225,26 @@ export default function SavingScreen() {
             />
           ) : null}
         </View>
+
+        {p.saved_total_paise !== undefined ? (
+          <>
+            <GroupLabel>Saved so far</GroupLabel>
+            <Group>
+              <GroupItem
+                first
+                icon={Landmark}
+                title="Money saved"
+                subtitle="Your running total. Finlyt asks what each month saved"
+                trailing={
+                  <Txt weight="bold" className="text-lg">
+                    {formatPaise(p.saved_total_paise)}
+                  </Txt>
+                }
+                onPress={() => router.push("/savings")}
+              />
+            </Group>
+          </>
+        ) : null}
 
         <GroupLabel>How it adds up, a month</GroupLabel>
         <Group>
@@ -319,7 +343,27 @@ export default function SavingScreen() {
         <Txt tone="muted" className="mt-1 text-sm">
           Finlyt&apos;s suggestion is {formatPaise(p.suggested_paise ?? 0)}: 20% of what&apos;s left after commitments.
         </Txt>
-        <RupeeInput value={amount} onChange={setAmount} label="Monthly saving target" />
+        {p.monthly_income_paise ? (
+          <>
+            <Txt tone="muted" className="mt-4 text-sm">
+              A share of your {formatPaise(p.monthly_income_paise)} take-home. It follows your income when that changes.
+            </Txt>
+            <View className="mt-2 flex-row flex-wrap">
+              {PERCENTS.map((pc) => (
+                <Chip
+                  key={pc}
+                  label={`${pc}% · ${formatPaise(Math.floor(((p.monthly_income_paise ?? 0) * pc) / 100 / 10000) * 10000)}`}
+                  selected={p.target_percent === pc}
+                  onPress={() => void saveTarget({ percent: pc })}
+                />
+              ))}
+            </View>
+            <Txt tone="muted" className="text-sm">
+              Or an amount of your own:
+            </Txt>
+          </>
+        ) : null}
+        <RupeeInput value={amount} onChange={setAmount} label="Monthly saving target" autoFocus={!p.monthly_income_paise} />
         {error ? (
           <Txt tone="danger" className="mt-2 text-sm">
             {error}

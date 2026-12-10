@@ -1,6 +1,7 @@
 """Monthly reports: where the money went, the way Claude's personal finance answers it.
 
-`month_report` is the full dashboard for one calendar month (IST): what I spent by category and
+`month_report` is the full dashboard for one month (IST; it starts on its 1st, or on the day my
+salary came in if I log that: services/periods.py): what I spent by category and
 against my usual, every day, money in and what's left, which accounts it left from, the biggest
 spends, regular payments, small habits, money owed both ways, the budget, and bank payments from SMS I haven't
 explained yet. Amounts are paise; `for_model` turns them into rupees for an AI to read.
@@ -23,7 +24,7 @@ from ..errors import ApiError
 from ..models import Account, BankTxn, Budget, Category, Due, Expense, ExpensePayment, Settlement
 from ..money import rupees
 from ..timeutil import IST, ist_day_bounds, today_ist
-from . import debts, habits, memory, planning
+from . import debts, habits, memory, periods, planning
 
 USUAL_MONTHS = 3
 # Spending that happens once a month, not every day: never projected forward ("on pace").
@@ -48,16 +49,19 @@ def previous_month(first: date) -> date:
     return month_start(first - timedelta(days=1))
 
 
-def parse_month(value: str | None) -> date:
+def parse_month(s: Session, user_id: int, value: str | None) -> date:
+    """YYYY-MM, or the month today is in (not always today's calendar month: my salary for next
+    month may have come)."""
     today = today_ist()
+    current = periods.period_of(s, user_id, today).key
     if not value:
-        return month_start(today)
+        return current
     try:
         year, month = (int(part) for part in str(value).strip()[:7].split("-"))
         first = date(year, month, 1)
     except (ValueError, TypeError) as e:
         raise ApiError(422, "bad_month", f"Months look like 2026-11, not {value!r}") from e
-    if first > today:
+    if first > max(today, current):
         raise ApiError(422, "future_month", "That month hasn't happened yet")
     return first
 
@@ -78,9 +82,11 @@ def _usual(s: Session, user_id: int, first: date) -> tuple[dict[int | None, int]
     """Average spend per category over the last few months with anything logged, their total,
     and how many months that is."""
     months: list[dict[int | None, int]] = []
+    known = periods.starts(s, user_id)
     m = previous_month(first)
     for _ in range(12):  # look back up to a year for three months with data
-        spend = _spend_by_category(s, user_id, m, month_end(m))
+        p = periods.period_for(s, user_id, m, known)
+        spend = _spend_by_category(s, user_id, p.start, p.end)
         if spend:
             months.append(spend)
             if len(months) == USUAL_MONTHS:
@@ -147,8 +153,10 @@ def _regular(s: Session, user_id: int, last: date, names: dict[int, str]) -> lis
 
 def month_report(s: Session, user_id: int, first: date) -> dict[str, Any]:
     today = today_ist()
-    first = month_start(first)
-    last = month_end(first)
+    known = periods.starts(s, user_id)
+    period = periods.period_for(s, user_id, first, known)
+    # `key` is the month's name (what budgets are stored under); its days run first to last.
+    key, first, last = period.key, period.start, period.end
     end = min(last, today)
     current = first <= today <= last
     lo, hi = ist_day_bounds(first, end)
@@ -174,12 +182,13 @@ def month_report(s: Session, user_id: int, first: date) -> dict[str, Any]:
         if not one_off:
             by_cat[r.category_id][2] += r.my_share_paise
 
-    usual, usual_total, usual_months = _usual(s, user_id, first)
+    usual, usual_total, usual_months = _usual(s, user_id, key)
     # The same point in last month, for a fair comparison mid-month.
-    prev = previous_month(first)
-    prev_end = min(month_end(prev), prev + timedelta(days=days_counted - 1))
-    prev_total = sum(_spend_by_category(s, user_id, prev, month_end(prev)).values())
-    prev_same_point = sum(_spend_by_category(s, user_id, prev, prev_end).values())
+    before = periods.previous(s, user_id, period, known)
+    prev = before.key
+    prev_end = min(before.end, before.start + timedelta(days=days_counted - 1))
+    prev_total = sum(_spend_by_category(s, user_id, before.start, before.end).values())
+    prev_same_point = sum(_spend_by_category(s, user_id, before.start, prev_end).values())
 
     def pace(spent_paise: int, everyday_paise: int) -> int:
         """The month at today's rate: one-offs (rent, bills, big buys) count once, and only
@@ -267,7 +276,7 @@ def month_report(s: Session, user_id: int, first: date) -> dict[str, Any]:
     owed_to_me = sum(p["amount_paise"] for p in balances["owed_to_me"])
     i_owe = sum(p["amount_paise"] for p in balances["i_owe"])
 
-    budget = s.scalar(select(Budget).where(Budget.user_id == user_id, Budget.month == first))
+    budget = s.scalar(select(Budget).where(Budget.user_id == user_id, Budget.month == key))
     plan = None
     days_over = None
     if current:
@@ -287,8 +296,9 @@ def month_report(s: Session, user_id: int, first: date) -> dict[str, Any]:
     small = habits.for_month(s, user_id, first, end)
     small["share"] = round(small["spent_paise"] / spent, 4) if spent else 0
     report: dict[str, Any] = {
-        "month": first.isoformat()[:7],
-        "label": first.strftime("%B %Y"),
+        "month": key.isoformat()[:7],
+        "label": key.strftime("%B %Y"),
+        "period": period.json(),
         "first_day": first.isoformat(),
         "last_day": end.isoformat(),
         "current": current,

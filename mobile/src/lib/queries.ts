@@ -12,6 +12,8 @@ import type {
   HabitQuestion,
   Habits,
   SavingPlan,
+  SalaryMonth,
+  Savings,
   AskThread,
   AskThreadList,
   AskTurn,
@@ -248,7 +250,10 @@ export function useSavePlan() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (plan: ProposedPlan) => api<PlanStatus>("/api/plan", { method: "POST", body: planBody(plan) }),
-    onSuccess: (status) => queryClient.setQueryData(["plan"], status),
+    onSuccess: (status) => {
+      queryClient.setQueryData(["plan"], status);
+      void queryClient.invalidateQueries({ queryKey: ["plan", "weeks"] });
+    },
   });
 }
 
@@ -553,12 +558,91 @@ export function useSavingPlan() {
 export function useSetSavingTarget() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (target_paise: number | null) => api<SavingPlan>("/api/saving", { method: "PUT", body: { target_paise } }),
+    // An amount, a share of take-home income ({ percent }), or null for Finlyt's suggestion.
+    mutationFn: (target: number | null | { percent: number }) =>
+      api<SavingPlan>("/api/saving", {
+        method: "PUT",
+        body: target !== null && typeof target === "object" ? { target_paise: null, percent: target.percent } : { target_paise: target },
+      }),
     onSuccess: (data) => {
       queryClient.setQueryData(["saving"], data);
       void queryClient.invalidateQueries({ queryKey: ["memory"] });
     },
   });
+}
+
+// ── Money saved ──────────────────────────────────────────────────────────────
+
+export function useSavings() {
+  return useQuery({ queryKey: ["savings"], queryFn: () => api<Savings>("/api/savings"), retry: false });
+}
+
+function useSavingsChange<T>(request: (arg: T) => Promise<Savings>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: request,
+    onSuccess: (data) => {
+      queryClient.setQueryData(["savings"], data);
+      void queryClient.invalidateQueries({ queryKey: ["saving"] });
+    },
+  });
+}
+
+/** What you already have saved: Finlyt counts from there. */
+export function useStartSavings() {
+  return useSavingsChange((amount_paise: number) => api<Savings>("/api/savings/start", { method: "PUT", body: { amount_paise } }));
+}
+
+/** What went to savings from a month that's over (0: nothing did). */
+export function useAnswerSavedMonth() {
+  return useSavingsChange(({ month, amount_paise }: { month: string; amount_paise: number }) =>
+    api<Savings>(`/api/savings/month/${month}`, { method: "PUT", body: { amount_paise } }),
+  );
+}
+
+/** Add (positive) or take out (negative). */
+export function useMoveSavings() {
+  return useSavingsChange((move: { amount_paise: number; note?: string }) => api<Savings>("/api/savings", { method: "POST", body: move }));
+}
+
+export function useChangeSavingsEntry() {
+  return useSavingsChange(({ id, ...patch }: { id: number; amount_paise?: number; note?: string | null }) =>
+    api<Savings>(`/api/savings/${id}`, { method: "PATCH", body: patch }),
+  );
+}
+
+export function useDeleteSavingsEntry() {
+  return useSavingsChange((id: number) => api<Savings>(`/api/savings/${id}`, { method: "DELETE" }));
+}
+
+// ── Salary month ─────────────────────────────────────────────────────────────
+
+export function useSalaryMonth() {
+  return useQuery({ queryKey: ["salary-month"], queryFn: () => api<SalaryMonth>("/api/salary-month"), retry: false });
+}
+
+/** Where every month starts changes what "this month" adds up to everywhere. */
+function useSalaryChange<T>(request: (arg: T) => Promise<SalaryMonth>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: request,
+    onSuccess: (data) => {
+      queryClient.setQueryData(["salary-month"], data);
+      for (const key of ["stats", "plan", "report", "saving", "goals", "trips"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+}
+
+/** My salary came in on this day (YYYY-MM-DD): the month it pays for starts then. */
+export function useSalaryCameIn() {
+  return useSalaryChange((day: string) => api<SalaryMonth>("/api/salary-month", { method: "PUT", body: { day } }));
+}
+
+/** That month (YYYY-MM) goes back to starting on its 1st. */
+export function useForgetSalaryDay() {
+  return useSalaryChange((month: string) => api<SalaryMonth>(`/api/salary-month/${month}`, { method: "DELETE" }));
 }
 
 // ── Trip budgets ─────────────────────────────────────────────────────────────

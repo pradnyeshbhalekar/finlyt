@@ -42,6 +42,11 @@ def _proposal(**parts) -> GProposal:
     return GProposal(**(values | parts))
 
 
+def empty_answer() -> GProposal:
+    """A note with nothing to log in it."""
+    return _proposal()
+
+
 def _nothing(reason: str) -> Pasted:
     """Nothing to log; the reason is shown under the box."""
     return Pasted(_proposal(questions=[reason]))

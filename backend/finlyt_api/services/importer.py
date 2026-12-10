@@ -34,7 +34,7 @@ from ..models import Account, BankTxn, Category, Debt, Expense, ImportBatch, Set
 from ..money import rupees, to_paise
 from ..schemas import DebtIn, DueIn, ExpenseIn, ImportCommitIn, ImportEntryIn, RepayIn, SettlementIn
 from ..timeutil import IST, ist_day_bounds, today_ist
-from . import debts, planning
+from . import debts, periods, planning
 from .dues import settle
 from .expenses import create_expense, delete_expense, sync_txn_statuses
 
@@ -199,7 +199,7 @@ def plan_preview(s: Session, user_id: int, g: GImportPlan | None, today: date) -
     why it can't come in."""
     if g is None:
         return None, None
-    this_month = planning.month_start(today)
+    this_month = periods.period_of(s, user_id, today).key
     month = _plan_month(g.month)
     if month is not None and month != this_month:
         return None, f"The plan in that chat is for {month:%B %Y}, so it isn't brought in. Make this month's in Plan."

@@ -8,6 +8,7 @@ sending null clears them, which is told apart from leaving them out by `model_fi
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from pydantic import Field, model_validator
 
@@ -18,6 +19,12 @@ class BudgetIn(_In):
     """This month's budget."""
 
     monthly_budget_paise: int = Field(gt=0)
+
+
+class SpareIn(_In):
+    """What the part of the budget my limits don't use is for; null to be asked again."""
+
+    spare_for: Literal["cushion"] | None
 
 
 class LimitsIn(_In):
@@ -32,6 +39,13 @@ class LimitsIn(_In):
         if self.big_days_per_week and (self.big_day_limit_paise or 0) <= self.daily_limit_paise:
             raise ValueError("A bigger day's limit has to be more than the usual day's")
         return self
+
+
+class PlanDayIn(_In):
+    """One day: a bigger day (with the plan's bigger limit, or `limit_paise` of its own) or not."""
+
+    big: bool
+    limit_paise: int | None = Field(default=None, gt=0)
 
 
 class PlannedItemPatch(_In):

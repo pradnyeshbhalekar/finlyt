@@ -12,7 +12,7 @@ from .cli import register_cli
 from .config import Settings
 from .errors import register_error_handlers
 from .routes import auth as auth_routes
-from .routes import accounts, activity, ask, categories, expenses, feedback, goals, habits, health, importer, log, mcp, memory, meta, money_edits, plan, reports, saving, stats, trips, txns
+from .routes import accounts, activity, ask, categories, expenses, feedback, goals, habits, health, importer, log, mcp, memory, meta, money_edits, plan, reports, salary, saving, savings, stats, trips, txns
 
 
 def create_app(settings: Settings | None = None) -> Flask:
@@ -34,7 +34,7 @@ def create_app(settings: Settings | None = None) -> Flask:
     db.init_app(app, engine)
     register_auth(app)
     register_error_handlers(app)
-    for module in (health, auth_routes, meta, accounts, expenses, stats, log, plan, txns, activity, ask, importer, reports, memory, goals, habits, saving, feedback, mcp, trips, money_edits, categories):
+    for module in (health, auth_routes, meta, accounts, expenses, stats, log, plan, txns, activity, ask, importer, reports, memory, goals, habits, saving, feedback, mcp, trips, money_edits, categories, salary, savings):
         app.register_blueprint(module.bp, url_prefix="/api")
     register_cli(app)
     return app

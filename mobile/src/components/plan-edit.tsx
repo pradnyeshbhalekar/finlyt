@@ -219,7 +219,7 @@ function LimitsForm({ st, onClose }: { st: EditablePlanStatus; onClose: () => vo
       </View>
       <Txt tone="muted" className="mb-3 text-xs leading-4">
         About {formatPaise(weekly(limits))} a week.
-        {limits.bigDays > 0 ? ` A day you go past ${formatPaise(limits.daily)} uses one of the week's bigger days.` : ""}
+        {limits.bigDays > 0 ? ` You choose which days are the bigger ones: ahead of time, or when Finlyt asks after a day goes past ${formatPaise(limits.daily)}.` : ""}
       </Txt>
       <FitNote room={room} limits={limits} days={days} month={month} />
       {!fits && flat >= 1000 && flat !== limits.daily ? (
@@ -257,13 +257,35 @@ function LimitsForm({ st, onClose }: { st: EditablePlanStatus; onClose: () => vo
 const DAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
 
 /** A day this month, or none. Earlier days are fine (rent paid on the 2nd); other months aren't. */
-function MonthDays({ month, value, onPick }: { month: string; value: string | null; onPick: (day: string | null) => void }) {
+function MonthDays({
+  month,
+  start,
+  value,
+  onPick,
+}: {
+  month: string;
+  /** Where the month starts when that's before its 1st (the salary came in). */
+  start?: string;
+  value: string | null;
+  onPick: (day: string | null) => void;
+}) {
   const [y, m] = month.split("-").map(Number);
   const daysIn = new Date(y, m, 0).getDate();
-  const blanks = (new Date(y, m - 1, 1).getDay() + 6) % 7; // Monday first
+  const first = isoDate(new Date(y, m - 1, 1));
+  // Salary-day days before the 1st come first, in the same grid.
+  const early: string[] = [];
+  if (start && start < first) {
+    const [sy, sm, sd] = start.split("-").map(Number);
+    for (let d = new Date(sy, sm - 1, sd); isoDate(d) < first && early.length < 16; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+      early.push(isoDate(d));
+    }
+  }
+  const [fy, fm, fd] = (early[0] ?? first).split("-").map(Number);
+  const blanks = (new Date(fy, fm - 1, fd).getDay() + 6) % 7; // Monday first
   const today = isoDate(new Date());
   const cells: (string | null)[] = [
     ...Array.from({ length: blanks }, () => null),
+    ...early,
     ...Array.from({ length: daysIn }, (_, i) => isoDate(new Date(y, m - 1, i + 1))),
   ];
   return (
@@ -482,6 +504,7 @@ function ItemForm({
         <View className="mb-3">
           <MonthDays
             month={st.month}
+            start={st.period?.start}
             value={day}
             onPick={(d) => {
               setDay(d);

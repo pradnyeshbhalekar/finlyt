@@ -21,10 +21,11 @@ def show():
 
 @bp.put("/saving")
 def set_target():
-    """{"target_paise": 900000} sets my own target; null goes back to the suggestion."""
+    """{"target_paise": 900000} sets my own target; {"target_paise": null, "percent": 30} makes it
+    30% of my take-home income; null alone goes back to the suggestion."""
     data = parse_body(SavingTargetIn)
     s = get_session()
     user_id = current_user().id
-    saving.set_target(s, user_id, data.target_paise)
+    saving.set_target(s, user_id, data.target_paise, data.percent)
     s.commit()
     return saving.saving_plan(s, user_id, today_ist())

@@ -11,7 +11,7 @@ from ..db import get_session
 from ..errors import ApiError
 from ..gemini import get_proposer
 from ..schemas import LogCommitIn, ProposeIn
-from ..services import habits, proposals, quick_parse, sms_paste, trips
+from ..services import habits, periods, proposals, quick_parse, sms_paste, trips
 from ..timeutil import now_utc, today_ist
 from ..validation import parse_body
 
@@ -70,6 +70,12 @@ def propose():
     ctx = proposals.load_context(s, user_id, data.txn_ids)
     text = data.text or ""
     issues: list[str] = []
+    # "got my salary": not spending. The app asks which day it came in, then starts the month.
+    salary = None if audio or data.txn_ids else periods.salary_note(text, today_ist())
+    if salary is not None:
+        result = proposals.resolve(s, user_id, ctx, sms_paste.empty_answer(), now=now)
+        result["model"], result["salary"] = "salary", salary
+        return result
     # A pasted bank SMS is read by rules, and so are simple notes ("chai 40 cash"): instant, and
     # no AI involved. Anything else goes to Gemini.
     pasted = None if audio or data.txn_ids else sms_paste.propose(s, user_id, ctx, text, now=now)
