@@ -1,5 +1,5 @@
 // This week and the ones after it, day by day: each day's limit, what was spent on the days so
-// far, and which days are bigger days. Tap a day to make it a bigger day (the plan's bigger limit,
+// far, and which days are bigger days, as a table (day, spent, limit, left) with the week added up. Tap a day to make it a bigger day (the plan's bigger limit,
 // or a limit of its own) or a usual day again. Finlyt never picks them: a day that goes past its
 // limit is asked about, and stays over until you say otherwise. The limits themselves (the usual
 // day, the bigger day, how many a week) change from the row at the top.
@@ -25,67 +25,136 @@ const weekdayShort = (day: string) => date(day).toLocaleDateString("en-IN", { we
 const longDay = (day: string) => date(day).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** What happened on a day so far, or what's open about it. */
-function dayNote(d: PlanWeekDay): { text: string; danger?: boolean } | null {
-  if (d.limit_paise == null) return d.when === "future" ? null : { text: "Before your limits began" };
-  if (d.spent_paise == null) return d.trip ? { text: "On a trip" } : null;
-  const over = d.spent_paise - d.limit_paise;
-  if (over > 0) {
-    return { text: `${formatPaise(d.spent_paise)} spent, ${formatPaise(over)} over${d.ask ? ". Was it a bigger day?" : ""}`, danger: true };
-  }
-  if (d.trip && d.spent_paise === 0) return { text: "On a trip" };
-  return { text: d.spent_paise ? `${formatPaise(d.spent_paise)} spent` : d.when === "today" ? "Nothing spent yet" : "Nothing spent" };
+// The week as a table: the day, what was spent, the day's limit, and what was left of it (or how
+// far over it went). Days still to come have a dash where there's nothing to say yet.
+const COL = "w-[25%] items-end";
+
+function Cell({ text, tone = "fg", weight = "regular", note }: { text: string; tone?: "fg" | "muted" | "danger" | "accent"; weight?: "regular" | "medium" | "semibold"; note?: string }) {
+  return (
+    <View className={COL}>
+      <Txt weight={weight} tone={tone} className="text-sm" numberOfLines={1}>
+        {text}
+      </Txt>
+      {note ? (
+        <Txt tone={tone === "danger" ? "danger" : "muted"} className="text-xs" numberOfLines={1}>
+          {note}
+        </Txt>
+      ) : null}
+    </View>
+  );
 }
 
-function DayRow({ d, first, onPress }: { d: PlanWeekDay; first: boolean; onPress: () => void }) {
+function TableHead() {
+  return (
+    <View className="flex-row items-center px-4 pb-1.5 pt-3">
+      <View className="flex-1">
+        <Txt tone="muted" className="text-xs">
+          Day
+        </Txt>
+      </View>
+      {["Spent", "Limit", "Left"].map((label) => (
+        <View key={label} className={COL}>
+          <Txt tone="muted" className="text-xs">
+            {label}
+          </Txt>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** A line under a day's row when there's more to say than the numbers. */
+function dayNote(d: PlanWeekDay): { text: string; danger?: boolean } | null {
+  if (d.ask) return { text: "Over its limit. Was it a bigger day? Tap to say", danger: true };
+  const other = (d.total_spent_paise ?? d.spent_paise ?? 0) - (d.spent_paise ?? 0);
+  if (other > 0) return { text: `Plus ${formatPaise(other)} on set-aside things or a trip, outside the day's limit` };
+  if (d.trip) return { text: "On a trip" };
+  if (d.limit_paise == null && d.when !== "future") return { text: "Before your limits began" };
+  if (d.said_no) return { text: "You said it wasn't a bigger day" };
+  return null;
+}
+
+function DayRow({ d, onPress }: { d: PlanWeekDay; onPress: () => void }) {
   const note = dayNote(d);
+  const quiet = d.when === "past";
+  const left = d.limit_paise != null && d.spent_paise != null ? d.limit_paise - d.spent_paise : null;
   return (
     <Pressable
       onPress={onPress}
       disabled={!d.editable}
       accessibilityRole={d.editable ? "button" : undefined}
-      accessibilityLabel={`${longDay(d.day)}${d.big ? ", a bigger day" : ""}`}
-      className={`min-h-14 flex-row items-center gap-3 px-4 py-2.5 active:opacity-60 ${first ? "" : "border-t border-line"}`}
+      accessibilityLabel={`${longDay(d.day)}${d.big ? ", a bigger day" : ""}${
+        d.spent_paise != null ? `, ${formatPaise(d.spent_paise)} spent` : ""
+      }${d.limit_paise != null ? `, limit ${formatPaise(d.limit_paise)}` : ""}`}
+      className="min-h-12 justify-center border-t border-line px-4 py-2 active:opacity-60"
     >
-      <View className="w-11">
-        <Txt weight={d.when === "today" ? "semibold" : "medium"} tone={d.when === "past" ? "muted" : "fg"} className="text-sm">
-          {weekdayShort(d.day)}
-        </Txt>
-        <Txt tone="muted" className="text-xs">
-          {date(d.day).getDate()}
-        </Txt>
-      </View>
-      <View className="flex-1">
-        <View className="flex-row items-center gap-2">
-          {d.when === "today" ? (
-            <Txt weight="semibold" className="text-sm">
-              Today
-            </Txt>
-          ) : null}
+      <View className="flex-row items-center">
+        <View className="flex-1">
+          <Txt weight={d.when === "today" ? "semibold" : "medium"} tone={quiet ? "muted" : "fg"} className="text-sm" numberOfLines={1}>
+            {d.when === "today" ? "Today" : `${weekdayShort(d.day)} ${date(d.day).getDate()}`}
+          </Txt>
           {d.big ? (
-            <View className="rounded-full bg-brand px-2 py-0.5">
-              <Txt weight="medium" tone="onBrand" className="text-xs">
-                Bigger day
-              </Txt>
-            </View>
-          ) : d.limit_paise != null ? (
-            <Txt tone="muted" className="text-sm">
-              Usual day
+            <Txt weight="medium" tone="accent" className="text-xs">
+              Bigger day
             </Txt>
           ) : null}
         </View>
-        {note ? (
-          <Txt tone={note.danger ? "danger" : "muted"} className="mt-0.5 text-xs" numberOfLines={2}>
-            {note.text}
-          </Txt>
-        ) : null}
+        <Cell text={d.spent_paise != null ? formatPaise(d.spent_paise) : "–"} tone={d.spent_paise ? "fg" : "muted"} weight="medium" />
+        <Cell text={d.limit_paise != null ? formatPaise(d.limit_paise) : "–"} tone={d.big ? "accent" : "muted"} weight={d.big ? "semibold" : "regular"} />
+        {left == null ? (
+          <Cell text="–" tone="muted" />
+        ) : left < 0 ? (
+          <Cell text={formatPaise(-left)} tone="danger" weight="medium" note="over" />
+        ) : (
+          <Cell text={formatPaise(left)} />
+        )}
       </View>
-      {d.limit_paise != null ? (
-        <Txt weight={d.big ? "semibold" : "regular"} tone={d.when === "past" ? "muted" : "fg"} className="text-base">
-          {formatPaise(d.limit_paise)}
+      {note ? (
+        <Txt tone={note.danger ? "danger" : "muted"} className="mt-0.5 text-xs" numberOfLines={2}>
+          {note.text}
         </Txt>
       ) : null}
     </Pressable>
+  );
+}
+
+/** The week added up: spent on the days so far, against their limits. */
+function TotalRow({ w }: { w: PlanWeek }) {
+  const sofar = w.days.filter((d) => d.spent_paise != null && d.limit_paise != null);
+  const limit = sofar.reduce((sum, d) => sum + (d.limit_paise ?? 0), 0);
+  const spent = sofar.reduce((sum, d) => sum + (d.spent_paise ?? 0), 0);
+  const started = w.days.some((d) => d.spent_paise != null);
+  const left = limit - spent;
+  const other = (w.total_spent_paise ?? w.spent_paise) - w.spent_paise;
+  return (
+    <View className="border-t border-line px-4 py-2.5">
+      <View className="flex-row items-center">
+        <View className="flex-1">
+          <Txt weight="semibold" className="text-sm">
+            {started && sofar.length < 7 ? "So far" : "Week"}
+          </Txt>
+        </View>
+        <Cell text={started ? formatPaise(w.spent_paise) : "–"} weight="semibold" tone={started ? "fg" : "muted"} />
+        <Cell text={formatPaise(sofar.length ? limit : w.limit_total_paise)} tone="muted" />
+        {!sofar.length ? (
+          <Cell text="–" tone="muted" />
+        ) : left < 0 ? (
+          <Cell text={formatPaise(-left)} tone="danger" weight="semibold" note="over" />
+        ) : (
+          <Cell text={formatPaise(left)} weight="semibold" />
+        )}
+      </View>
+      {started && sofar.length < 7 && sofar.length > 0 ? (
+        <Txt tone="muted" className="mt-0.5 text-xs">
+          The limit here is for the days so far. The whole week&apos;s limits add up to {formatPaise(w.limit_total_paise)}.
+        </Txt>
+      ) : null}
+      {other > 0 ? (
+        <Txt tone="muted" className="mt-0.5 text-xs">
+          Plus {formatPaise(other)} on set-aside things or a trip: {formatPaise(w.total_spent_paise ?? 0)} spent in all.
+        </Txt>
+      ) : null}
+    </View>
   );
 }
 
@@ -109,12 +178,9 @@ function weekLine(index: number, w: PlanWeek, perWeek: number): { text: string; 
             : plural(w.big_days, "bigger day"),
     );
   }
-  if (index === 0 && w.spent_paise > 0) parts.push(`${formatPaise(w.spent_paise)} spent so far`);
-  if (w.limit_total_paise > 0) {
+  if (w.up_to_paise > w.limit_total_paise) {
     parts.push(
-      w.up_to_paise > w.limit_total_paise
-        ? `Limits add up to ${formatPaise(w.limit_total_paise)}, or ${formatPaise(w.up_to_paise)} if you use ${w.big_days_not_chosen === 1 ? "the bigger day" : `the ${w.big_days_not_chosen} bigger days`} not chosen yet`
-        : `Limits add up to ${formatPaise(w.limit_total_paise)}`,
+      `Up to ${formatPaise(w.up_to_paise)} this week if you use ${w.big_days_not_chosen === 1 ? "the bigger day" : `the ${w.big_days_not_chosen} bigger days`} not chosen yet`,
     );
   }
   return { text: parts.join(". ") + (parts.length ? "." : ""), warn: more };
@@ -309,9 +375,11 @@ export default function PlanWeeksScreen() {
                     <View className="h-2" />
                   )}
                   <Group>
-                    {w.days.map((d, i) => (
-                      <DayRow key={d.day} d={d} first={i === 0} onPress={() => setOpen({ d, week: w })} />
+                    <TableHead />
+                    {w.days.map((d) => (
+                      <DayRow key={d.day} d={d} onPress={() => setOpen({ d, week: w })} />
                     ))}
+                    <TotalRow w={w} />
                   </Group>
                   {nextMonth ? (
                     <Txt tone="muted" className="ml-1 mt-2 text-xs leading-4">

@@ -106,6 +106,7 @@ def test_weeks_ahead_with_days_i_choose(client, me, monkeypatch):
     # Before the plan started (it starts today) there's no limit, and nothing to change.
     assert first["days"][0]["limit_paise"] is None and first["days"][0]["editable"] is False
     assert (first["days"][4]["limit_paise"], first["days"][4]["spent_paise"]) == (100_00, 60_00)
+    assert (first["days"][4]["total_spent_paise"], first["total_spent_paise"]) == (60_00, 60_00)
     assert first["days"][5]["spent_paise"] is None
     # Three days with limits, none chosen: the plan's two bigger days could still be used.
     assert (first["big_days"], first["big_days_not_chosen"]) == (0, 2)

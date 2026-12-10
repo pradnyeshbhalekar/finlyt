@@ -214,6 +214,8 @@ class MonthNumbers:
     spent_by_category: dict[int, int] = field(default_factory=dict)
     # What I said about single days (bigger day or not), from the month's first week on.
     marks: dict[date, PlanDay] = field(default_factory=dict)
+    # Everything spent each day of the month, set-aside things and trips included.
+    total_by_day: dict[date, int] = field(default_factory=dict)
 
     def plan_on(self, day: date) -> SpendingPlan | None:
         current = None
@@ -381,6 +383,8 @@ def load_month(s: Session, user_id: int, today: date) -> MonthNumbers:
     room = numbers.planned_by_category()  # what each planned category can still absorb
     for occurred_at, category_id, share, trip_id in expenses:
         numbers.spent += share
+        on_day = occurred_at.astimezone(IST).date()
+        numbers.total_by_day[on_day] = numbers.total_by_day.get(on_day, 0) + share
         if trip_id is not None:
             continue  # the trip's budget covers it, not a planned item or the day's limit
         if category_id is not None:
@@ -952,6 +956,9 @@ def weeks(s: Session, user_id: int, today: date) -> dict[str, Any]:
                     # I answered "no": the day stays over.
                     "said_no": mark is not None and not mark.big,
                     "spent_paise": spent,
+                    # Everything spent that day: also what went to set-aside things or a trip,
+                    # which doesn't count against the day's limit.
+                    "total_spent_paise": max(n.total_by_day.get(day, 0), spent) if spent is not None else None,
                     # Past its limit with nothing said yet: the question is open.
                     "ask": bool(limit and spent is not None and mark is None and day >= ASK_FROM and spent > limit.limit),
                     "editable": limit is not None and first <= day <= last,
@@ -977,6 +984,7 @@ def weeks(s: Session, user_id: int, today: date) -> dict[str, Any]:
                 "limit_total_paise": total,
                 "up_to_paise": total + not_chosen * step,
                 "spent_paise": sum(d["spent_paise"] or 0 for d in days),
+                "total_spent_paise": sum(d["total_spent_paise"] or 0 for d in days),
             }
         )
     return {

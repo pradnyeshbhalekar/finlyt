@@ -248,8 +248,10 @@ export type PlanWeekDay = {
   own_limit: boolean;
   /** You answered "no": the day stays over. */
   said_no: boolean;
-  /** Everyday spending that day; null for days still to come. */
+  /** Everyday spending that day (what counts against its limit); null for days still to come. */
   spent_paise: number | null;
+  /** Everything spent that day, set-aside things and trips included (older servers leave it out). */
+  total_spent_paise?: number | null;
   /** Past its limit with nothing said yet. */
   ask: boolean;
   editable: boolean;
@@ -267,6 +269,7 @@ export type PlanWeek = {
   limit_total_paise: number;
   up_to_paise: number;
   spent_paise: number;
+  total_spent_paise?: number;
 };
 
 /** GET /api/plan/weeks: this week and the ones after it. */
