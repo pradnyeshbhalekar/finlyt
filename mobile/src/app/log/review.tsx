@@ -90,6 +90,7 @@ export default function Review() {
         amount_paise: s.amount_paise,
         bank_txn_id: s.bank_txn_id,
         settled_at: s.settled_at,
+        treat: s.treat,
       })),
       transfers: proposal.transfers.map((t) => t.bank_txn_id),
       ignored: proposal.ignored.map((t) => t.bank_txn_id),
@@ -108,6 +109,7 @@ export default function Review() {
         bank_txn_id: r.bank_txn_id,
         account_id: r.account_id ?? undefined,
         paid_at: r.paid_at,
+        treat: r.treat,
       })),
     };
     for (const e of expenses.filter((x) => x.include)) {

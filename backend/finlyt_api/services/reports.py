@@ -238,7 +238,8 @@ def month_report(s: Session, user_id: int, first: date) -> dict[str, Any]:
             select(func.coalesce(func.sum(Settlement.amount_paise), 0))
             .join(Due, Settlement.due_id == Due.id)
             .join(Expense, Due.expense_id == Expense.id)
-            .where(Expense.user_id == user_id, Settlement.settled_at >= lo, Settlement.settled_at < hi)
+            # A treat brings no money in.
+            .where(Expense.user_id == user_id, Settlement.settled_at >= lo, Settlement.settled_at < hi, Settlement.method != "treat")
         )
         or 0
     )

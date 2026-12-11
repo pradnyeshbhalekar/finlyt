@@ -118,6 +118,9 @@ class GSettlement(BaseModel):
     amount: float = Field(description="Rupees")
     txn: str | None = Field(description="The credit transaction label it came in as, or null for cash")
     time: str | None = Field(default=None, description='When they paid, "YYYY-MM-DD HH:MM" in IST, if I said; else null')
+    treat: bool = Field(
+        default=False, description="They treated me (bought me something) instead of paying the money back; txn is then null"
+    )
 
 
 class GOwe(BaseModel):
@@ -136,6 +139,9 @@ class GRepay(BaseModel):
         default=None, description="With no transaction: the exact name of the account I paid from (Cash only if I said cash)"
     )
     time: str | None = Field(default=None, description='When I paid, "YYYY-MM-DD HH:MM" in IST, if I said; else null')
+    treat: bool = Field(
+        default=False, description="I treated them instead of paying the money back; txn and account are then null"
+    )
 
 
 class GTxnNote(BaseModel):

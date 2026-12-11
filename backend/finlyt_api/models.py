@@ -279,12 +279,13 @@ class Due(Base):
 
 
 class Settlement(Base):
-    """A payback against a due, by a credit txn, cash, or from an import."""
+    """A payback against a due, by a credit txn, cash, from an import, or a treat: they bought me
+    something instead of paying the money back (no money comes in; my spending doesn't change)."""
 
     __tablename__ = "settlements"
     __table_args__ = (
         CheckConstraint("amount_paise > 0", name="amount_positive"),
-        CheckConstraint(one_of("method", ("txn", "cash", "import")), name="method"),
+        CheckConstraint(one_of("method", ("txn", "cash", "import", "treat")), name="method"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -439,6 +440,9 @@ class Debt(Base):
     note_raw: Mapped[str | None] = mapped_column(Text)
     # The expense created when it was paid back.
     expense_id: Mapped[int | None] = mapped_column(ForeignKey("expenses.id", ondelete="SET NULL"))
+    # "treat": settled by treating them instead of paying the money back, so no repayment expense
+    # (the treat, if I paid for it, is logged as an expense of its own). Null otherwise.
+    settled_by: Mapped[str | None] = mapped_column(String(8))
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     import_batch_id: Mapped[int | None] = mapped_column(
         ForeignKey("import_batches.id", ondelete="CASCADE"), index=True

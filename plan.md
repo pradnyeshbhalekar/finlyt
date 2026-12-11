@@ -68,7 +68,7 @@ On Android, the free sign-in library uses Google's legacy Sign-In SDK. If Google
 | `expense_payments` | How it was paid: account and amount, optionally linked to a bank txn. Half cash means two rows |
 | `people` | Names plus aliases (the UPI IDs and bank display names they pay from), learned from confirmed paybacks |
 | `dues` | Who owes me how much, for which expense |
-| `settlements` | Paybacks against dues, made by credit txn or cash. One credit can settle several dues |
+| `settlements` | Paybacks against dues, made by credit txn, cash, an import, or a treat (`method = treat`: they bought me something instead of paying back; no money in, spending unchanged, left out of the report's paybacks). One credit can settle several dues |
 | `import_batches` | Each Claude-chat import, so it can be undone |
 | `ask_threads` · `ask_messages` | Ask Finlyt chats and their turns (with the model, data tools used, and answers to tap when Finlyt asked back). Deleted after `ASK_KEEP_DAYS` (10) without use |
 | `money_profiles` · `commitments` · `money_notes` | What Finlyt remembers: monthly income; money promised every month (with income rules like ₹6,000 once salary is ₹55,000, and payoff progress); notes |
@@ -317,6 +317,7 @@ The user: "let the user edit everything later, from budget to everything". Every
 
 - **Entries:** any day (a month calendar, nothing after now) and any time (`components/when-sheet.tsx`: am/pm required, since "7:30" could be either), every payment's account and amount, a second payment, the split, the note. A payment matched to a bank payment keeps its amount, and the entry keeps the bank's date and time.
 - **Paybacks:** amount, date, delete (`PATCH`/`DELETE /api/paybacks`, by the group's `settlement_ids`). A change removes the payback and runs `settle()` again, so it's still spread over the oldest dues first. Deleting a payback reopens its dues and unlocks the entry's split.
+- **Treats instead of money (2026-12-12):** either way round. Owed screen → tap a person → paid back (fills the Home box, as before) or treated instead (what it was worth; a smaller treat asks "clear all" or "keep the rest owed"). The log box understands it too (`GSettlement.treat`, `GRepay.treat`; it asks when a smaller treat's rest is unclear). They treat me: a `treat` settlement. I treat them: the debts are settled with `debts.settled_by = 'treat'` and no repayment expense (a partly cleared debt is split; the treat, if I paid, is logged as its own expense). Spending doesn't change either way, as the user chose.
 - **Money I owe:** who, how much, what for, date, category, delete. Once paid back, the person and amount stay until the repayment entry is deleted. Deleting a repayment entry reopens the debt.
 - **Bank payments set aside** (transfer, income, ignored): switch between them, or put one back to log (only within the 14 days To log looks back).
 - **People** (Settings → People): rename, merge (asked, never automatic; the old name becomes an alias), forget an alias, delete someone nothing links to.

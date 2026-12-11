@@ -134,3 +134,79 @@ def test_ask_answers_from_the_data(client, me, app):
     assert "Today is" in agent.seen["system"]
 
 
+
+
+# ── Treats instead of money ──────────────────────────────────────────────────
+
+
+def test_a_treat_clears_what_they_owe_without_money_coming_in(client, me):
+    client.post("/api/expenses", json=lunch(me))  # Rahul owes ₹200
+    resp = client.post("/api/log/commit", json={"settlements": [{"person_name": "Rahul", "amount_paise": 15000, "treat": True}]})
+    assert resp.status_code == 201, resp.get_json()
+    # Part of it: ₹50 still owed.
+    owed = client.get("/api/people/balances").get_json()["owed_to_me"]
+    assert owed[0]["amount_paise"] == 5000
+    # History shows it as a treat.
+    feed = client.get("/api/activity").get_json()["items"]
+    payback = next(i for i in feed if i["type"] == "payback")
+    assert payback["method"] == "treat" and payback["amount_paise"] == 15000
+    # A treat can't come with a bank payment.
+    bad = client.post("/api/log/commit", json={"settlements": [{"person_name": "Rahul", "amount_paise": 5000, "treat": True, "bank_txn_id": 1}]})
+    assert bad.status_code == 422
+    # The rest, cleared by another treat; nothing more can be.
+    assert client.post("/api/log/commit", json={"settlements": [{"person_name": "Rahul", "amount_paise": 5000, "treat": True}]}).status_code == 201
+    assert client.get("/api/people/balances").get_json()["owed_to_me"] == []
+    assert client.post("/api/log/commit", json={"settlements": [{"person_name": "Rahul", "amount_paise": 100, "treat": True}]}).status_code == 422
+
+
+def test_treating_someone_i_owe_settles_it_with_no_repayment_expense(client, me):
+    owe_aaditya(client, me, 200)
+    owe_aaditya(client, me, 300, "Pizza")
+    before = len(client.get("/api/expenses").get_json()["items"])
+    # ₹250 clears the ₹200 and ₹50 of the ₹300; ₹250 is still owed.
+    resp = client.post("/api/log/commit", json={"repayments": [{"person_name": "aaditya", "amount_paise": 25000, "treat": True}]})
+    assert resp.status_code == 201, resp.get_json()
+    assert resp.get_json()["expense_ids"] == [] and resp.get_json()["repaid_count"] == 1
+    assert len(client.get("/api/expenses").get_json()["items"]) == before
+    i_owe = client.get("/api/people/balances").get_json()["i_owe"]
+    assert i_owe[0]["amount_paise"] == 25000
+    debts = [i for i in client.get("/api/activity").get_json()["items"] if i["type"] == "debt"]
+    treated = sorted(d["amount_paise"] for d in debts if d["settled_by"] == "treat")
+    assert treated == [5000, 20000]
+    assert all(d["status"] == "settled" for d in debts if d["settled_by"] == "treat")
+    # More than I owe can't be cleared, and a treat has no account.
+    assert client.post("/api/log/commit", json={"repayments": [{"person_name": "aaditya", "amount_paise": 30000, "treat": True}]}).status_code == 422
+    assert (
+        client.post(
+            "/api/log/commit", json={"repayments": [{"person_name": "aaditya", "amount_paise": 100, "treat": True, "account_id": me["acc"]["Cash"]}]}
+        ).status_code
+        == 422
+    )
+
+
+def test_gemini_reads_a_treat(client, me, app):
+    from finlyt_api.gemini import GSettlement
+
+    client.post("/api/expenses", json=lunch(me))
+    owe_aaditya(client, me)
+    fake = FakeGemini(
+        proposal(
+            expenses=[],
+            questions=[],
+            settlements=[GSettlement(person="rahul", amount=200, txn=None, treat=True)],
+            repaid=[GRepay(person="Aaditya", amount=150, txn=None, treat=True)],
+        )
+    )
+    app.extensions["finlyt.gemini"] = fake
+    data = client.post("/api/log/propose", json={"text": "rahul treated me to dinner instead, I treated aaditya to chai for 150"}).get_json()
+    assert data["settlements"][0]["treat"] is True and data["settlements"][0]["issues"] == []
+    r = data["repayments"][0]
+    # A treat clearing part of what I owe isn't flagged, and has no account.
+    assert r["treat"] is True and r["issues"] == [] and r["account_id"] is None
+
+
+def test_a_treat_is_not_money_in_on_the_report(client, me):
+    client.post("/api/expenses", json=lunch(me, occurred_at="2026-12-04T13:12:00+05:30"))
+    client.post("/api/log/commit", json={"settlements": [{"person_name": "Rahul", "amount_paise": 20000, "treat": True, "settled_at": "2026-12-05T13:00:00+05:30"}]})
+    report = client.get("/api/reports/month?month=2026-12").get_json()
+    assert report["money_in"]["paybacks_paise"] == 0

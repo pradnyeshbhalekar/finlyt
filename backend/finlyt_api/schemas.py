@@ -99,11 +99,16 @@ class SettlementIn(_In):
     # The UPI/bank credit it arrived as; none means cash.
     bank_txn_id: int | None = None
     settled_at: datetime | None = None
+    # They treated me instead of paying the money back: it clears `amount_paise` of what they owe,
+    # with no money coming in.
+    treat: bool = False
 
     @model_validator(mode="after")
     def _exactly_one_person(self) -> SettlementIn:
         if (self.person_id is None) == (self.person_name is None):
             raise ValueError("give exactly one of person_id or person_name")
+        if self.treat and self.bank_txn_id is not None:
+            raise ValueError("a treat has no bank payment")
         return self
 
 
@@ -134,11 +139,16 @@ class RepayIn(_In):
     bank_txn_id: int | None = None
     account_id: int | None = None
     paid_at: datetime | None = None
+    # I treated them instead of paying back: it clears `amount_paise` of what I owe them (all of
+    # it, or part), and makes no repayment expense. The treat itself is logged as its own expense.
+    treat: bool = False
 
     @model_validator(mode="after")
     def _exactly_one_person(self) -> RepayIn:
         if (self.person_id is None) == (self.person_name is None):
             raise ValueError("give exactly one of person_id or person_name")
+        if self.treat and (self.bank_txn_id is not None or self.account_id is not None):
+            raise ValueError("a treat has no bank payment or account")
         return self
 
 

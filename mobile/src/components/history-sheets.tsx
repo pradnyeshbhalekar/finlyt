@@ -72,13 +72,14 @@ function PaybackEditor({ item, onClose }: { item: PaybackItem; onClose: () => vo
   const [error, setError] = useState<string | null>(null);
   const ids = item.settlement_ids;
   const fromBank = item.method === "txn";
-  const how = fromBank ? "UPI" : item.method === "import" ? "From an import" : "Cash";
+  const treat = item.method === "treat";
+  const how = fromBank ? "UPI" : item.method === "import" ? "From an import" : treat ? "A treat instead of the money" : "Cash";
 
   async function save() {
     if (!ids) return;
     const paise = parseRupees(amount);
     if (!paise) {
-      setError("Enter how much they paid back.");
+      setError(treat ? "Enter how much the treat clears." : "Enter how much they paid back.");
       return;
     }
     const body: Parameters<typeof edit.mutateAsync>[0] = { settlement_ids: ids };
@@ -99,7 +100,7 @@ function PaybackEditor({ item, onClose }: { item: PaybackItem; onClose: () => vo
     onClose();
     const toLog = fromBank && daysAgo(item.at) < TO_LOG_DAYS ? " The bank payment goes back to To log." : "";
     confirmDelete(
-      "Delete this payback?",
+      treat ? "Delete this treat?" : "Delete this payback?",
       `${item.person} · ${formatPaise(item.amount_paise)}. What it paid off is owed again.${toLog}`,
       () => remove.mutate(ids, { onError: (e) => sayFailed("Couldn't delete the payback", e) }),
     );
@@ -110,7 +111,7 @@ function PaybackEditor({ item, onClose }: { item: PaybackItem; onClose: () => vo
       <Sheet visible={!picking} onClose={onClose}>
         <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Txt weight="semibold" className="text-xl">
-            {item.person} paid you back
+            {treat ? `${item.person} treated you instead` : `${item.person} paid you back`}
           </Txt>
           <Txt tone="muted" className="mt-1 text-sm">
             {how}
@@ -189,6 +190,7 @@ function DebtEditor({
   // Paid back: who and how much stay as they are (the repayment entry was made for exactly that).
   const settled = item.status === "settled";
   const repayment = item.expense_id;
+  const treated = settled && item.settled_by === "treat";
   const [name, setName] = useState(item.person);
   const [amount, setAmount] = useState(rupeeInput(item.amount_paise));
   const [description, setDescription] = useState(item.description);
@@ -235,7 +237,9 @@ function DebtEditor({
     onClose();
     confirmDelete(
       "Delete this?",
-      settled
+      treated
+        ? `You owed ${item.person} ${formatPaise(item.amount_paise)} and treated them instead. It's forgotten, not owed again.`
+        : settled
         ? `You owed ${item.person} ${formatPaise(item.amount_paise)}. Paying them back stays as an entry, ` +
             "since that money did leave your account."
         : `You owe ${item.person} ${formatPaise(item.amount_paise)} for ${item.description}.`,
@@ -253,7 +257,7 @@ function DebtEditor({
       <Sheet visible={!picking} onClose={onClose}>
         <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Txt weight="semibold" className="text-xl">
-            {settled ? `You paid ${item.person} back` : `You owe ${item.person}`}
+            {treated ? `You treated ${item.person} instead` : settled ? `You paid ${item.person} back` : `You owe ${item.person}`}
           </Txt>
 
           {settled ? (
@@ -262,8 +266,9 @@ function DebtEditor({
                 {item.person} · {formatPaise(item.amount_paise)}
               </Txt>
               <Txt tone="muted" className="mt-1 text-sm leading-5">
-                {item.settled_at ? `Paid back ${dateTimeLabel(item.settled_at)}. ` : ""}Who and how much stay as they
-                are. To change them, delete the repayment entry first; then it&apos;s owed again.
+                {treated
+                  ? `${item.settled_at ? `Treated them ${dateTimeLabel(item.settled_at)}. ` : ""}Who and how much stay as they are. To change them, delete this and add it again.`
+                  : `${item.settled_at ? `Paid back ${dateTimeLabel(item.settled_at)}. ` : ""}Who and how much stay as they are. To change them, delete the repayment entry first; then it's owed again.`}
               </Txt>
               {repayment ? (
                 <Button

@@ -117,10 +117,10 @@ export function ProposalCard({
           </View>
           <View className="flex-1">
             <Txt weight="medium" className="text-base">
-              {s.person_name} paid you back
+              {s.treat ? `${s.person_name} treated you instead` : `${s.person_name} paid you back`}
             </Txt>
             <Txt tone="muted" className="text-sm">
-              {s.txn_label ? "By UPI" : "Cash"}
+              {s.treat ? (s.amount_paise < s.owed_paise ? `Clears this much, ${formatPaise(s.owed_paise - s.amount_paise)} still owed` : "Clears what they owe") : s.txn_label ? "By UPI" : "Cash"}
               {s.settled_at ? ` · ${dayLabel(isoDate(new Date(s.settled_at)))}` : ""}
             </Txt>
             {s.issues.map((issue, j) => (
@@ -168,10 +168,16 @@ export function ProposalCard({
           </View>
           <View className="flex-1">
             <Txt weight="medium" className="text-base">
-              You paid {r.person_name} back
+              {r.treat ? `You treated ${r.person_name} instead` : `You paid ${r.person_name} back`}
             </Txt>
             <Txt tone="muted" className="text-sm">
-              {r.txn_label ? "By UPI" : `From ${r.account_name ?? "Cash"}`}
+              {r.treat
+                ? r.amount_paise < r.owed_paise
+                  ? `Clears this much, ${formatPaise(r.owed_paise - r.amount_paise)} still owed`
+                  : "Clears what you owe"
+                : r.txn_label
+                  ? "By UPI"
+                  : `From ${r.account_name ?? "Cash"}`}
               {r.paid_at ? ` · ${dayLabel(isoDate(new Date(r.paid_at)))}` : ""}
             </Txt>
             {r.issues.map((issue, j) => (

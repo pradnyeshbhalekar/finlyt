@@ -8,6 +8,7 @@ import {
   ArrowLeftRight,
   Copy,
   EyeOff,
+  Gift,
   HandCoins,
   Target,
   UserRound,
@@ -100,13 +101,14 @@ export default function History() {
           />
         );
       case "payback": {
-        const how = item.method === "txn" ? "UPI" : item.method === "import" ? "Imported" : "Cash";
+        const treat = item.method === "treat";
+        const how = item.method === "txn" ? "UPI" : item.method === "import" ? "Imported" : treat ? "No money" : "Cash";
         return (
           <Row
-            leading={<Badge icon={HandCoins} tone="accent" />}
-            title={`${item.person} paid you back`}
+            leading={<Badge icon={treat ? Gift : HandCoins} tone="accent" />}
+            title={treat ? `${item.person} treated you instead` : `${item.person} paid you back`}
             subtitle={`${time} · ${how}${item.for.length ? ` · for ${item.for.join(", ")}` : ""}`}
-            trailing={<Amount paise={item.amount_paise} sign="+" tone="accent" />}
+            trailing={<Amount paise={item.amount_paise} sign={treat ? "" : "+"} tone={treat ? "muted" : "accent"} />}
             onPress={() => setOpen(item)}
           />
         );
@@ -117,7 +119,7 @@ export default function History() {
           <Row
             leading={category ? <CategoryBadge name={category} /> : <Badge icon={UserRound} />}
             title={`You owe ${item.person}`}
-            subtitle={`${time} · ${item.description}${item.status === "settled" ? " · paid back" : ""}`}
+            subtitle={`${time} · ${item.description}${item.status === "settled" ? (item.settled_by === "treat" ? " · you treated them" : " · paid back") : ""}`}
             trailing={<Amount paise={item.amount_paise} tone={item.status === "settled" ? "muted" : "fg"} />}
             onPress={() => setOpen(item)}
           />

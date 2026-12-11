@@ -327,6 +327,7 @@ def test_propose_settlements_and_transfers(client, app, me, gemini):
             "txn_label": "T1",
             "settled_at": p["settlements"][0]["settled_at"],  # the bank credit's own time
             "owed_paise": 20000,
+            "treat": False,
             "issues": [],
         }
     ]

@@ -49,6 +49,14 @@ ticket, I owe him 200"): put it in i_owe, not expenses.
 in repaid, with txn set to the debit transaction label it went out as; with no transaction, \
 account is the account I paid from (Cash only if I said cash, otherwise my primary account). It \
 is not a new expense.
+- A treat instead of the money: someone who owes me buying me something instead of paying back \
+("rahul treated me to dinner instead of the 300", "rahul ne paise ki jagah party di") is a \
+settlement with treat true and txn null. It is not an expense: they paid. Me treating someone I \
+owe instead of paying them back is a repaid entry with treat true, txn and account null; if I \
+say what the treat cost, that is also an expense of its own. The amount is what the treat \
+clears: all they owe (or I owe) if I say it clears it or give no amount. If I give what the \
+treat was worth and it's less than what's owed, and I don't say whether the rest is cleared too, \
+don't guess: ask "Clear all ₹X, or keep ₹Y owed?".
 - Brand or place names (Zomato, Swiggy, DMart, Rapido, Uber, Blinkit, Zepto) are where I spent, \
 and help pick the category.
 - I may paste a bank SMS ("Sent Rs.450 from HDFC Bank A/C *1234 to zomato@paytm on 12-11-26"). \
@@ -427,8 +435,8 @@ class _Resolver:
     def settlement(self, s: Session, user_id: int, g: GSettlement) -> dict[str, Any]:
         issues: list[str] = []
         amount = to_paise(g.amount)
-        txn = self.txn(g.txn)
-        if g.txn and txn is None:
+        txn = None if g.treat else self.txn(g.txn)
+        if g.txn and txn is None and not g.treat:
             issues.append(f"{g.txn} isn't a pending transaction, so this is recorded as cash")
         elif txn is not None and txn.direction != "credit":
             issues.append(f"{g.txn} is money going out, so this is recorded as cash")
@@ -447,6 +455,7 @@ class _Resolver:
             "txn_label": g.txn.strip().upper() if txn and g.txn else None,
             "settled_at": self.when(g.time, txn, issues),
             "owed_paise": owed,
+            "treat": g.treat,
             "issues": issues,
         }
 
@@ -474,19 +483,22 @@ class _Resolver:
         issues: list[str] = []
         amount = to_paise(g.amount)
         name = self.person_name(g.person)
-        txn = self.txn(g.txn)
-        if g.txn and (txn is None or txn.direction != "debit"):
+        txn = None if g.treat else self.txn(g.txn)
+        if g.txn and not g.treat and (txn is None or txn.direction != "debit"):
             issues.append(f"{g.txn} isn't a payment out, so this is recorded as cash")
             txn = None
         owed = sum(d.amount_paise for d in self.ctx.debts if d.person.name.lower() == name.lower())
         if owed == 0:
             issues.append(f"You don't owe {name} anything right now")
+        elif g.treat:
+            if amount > owed:
+                issues.append(f"You only owe {name} {rupees(owed)}")
         elif amount != owed and not any(
             d.amount_paise == amount for d in self.ctx.debts if d.person.name.lower() == name.lower()
         ):
             issues.append(f"You owe {name} {rupees(owed)}, not {rupees(amount)}")
         account = None
-        if txn is None:
+        if txn is None and not g.treat:
             account = self.account(g.account) if g.account else None
             if account is None:
                 account = self.ctx.primary
@@ -501,6 +513,7 @@ class _Resolver:
             "account_name": account.name if account else None,
             "paid_at": self.when(g.time, txn, issues),
             "owed_paise": owed,
+            "treat": g.treat,
             "issues": issues,
         }
 
@@ -557,7 +570,7 @@ def commit(s: Session, user_id: int, data: LogCommitIn) -> dict[str, Any]:
     _mark_txns(s, user_id, data.ignored, "ignored")
     created_debts = [debts.create_debt(s, user_id, d) for d in data.debts]
     note = next((e.note_raw for e in data.expenses if e.note_raw), None)
-    repaid = [debts.repay_from_request(s, user_id, r, note) for r in data.repayments]
+    repaid = [e for r in data.repayments if (e := debts.repay_from_request(s, user_id, r, note)) is not None]
     s.flush()
     return {
         "expense_ids": [e.id for e in expenses] + [e.id for e in repaid],
@@ -565,5 +578,5 @@ def commit(s: Session, user_id: int, data: LogCommitIn) -> dict[str, Any]:
         "transfer_count": len(data.transfers),
         "ignored_count": len(data.ignored),
         "debt_count": len(created_debts),
-        "repaid_count": len(repaid),
+        "repaid_count": len(data.repayments),
     }

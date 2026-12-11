@@ -122,6 +122,8 @@ export type ProposedSettlement = {
   owed_paise: number;
   /** When they paid: what I said, the bank credit's time, or now. */
   settled_at?: string;
+  /** They treated me instead of paying the money back. */
+  treat?: boolean;
   issues: string[];
 };
 
@@ -151,9 +153,9 @@ export type LogCommit = {
     note_raw?: string | null;
     occurred_at?: string;
   }[];
-  repayments?: { person_name: string; amount_paise: number; bank_txn_id: number | null; account_id?: number; paid_at?: string }[];
+  repayments?: { person_name: string; amount_paise: number; bank_txn_id: number | null; account_id?: number; paid_at?: string; treat?: boolean }[];
   expenses: NewExpense[];
-  settlements: { person_name: string; amount_paise: number; bank_txn_id: number | null; settled_at?: string }[];
+  settlements: { person_name: string; amount_paise: number; bank_txn_id: number | null; settled_at?: string; treat?: boolean }[];
   transfers: number[];
   ignored: number[];
 };
@@ -401,6 +403,8 @@ export type ProposedRepayment = {
   account_name?: string | null;
   paid_at?: string;
   owed_paise: number;
+  /** I treated them instead of paying the money back: no account, no repayment entry. */
+  treat?: boolean;
   issues: string[];
 };
 
@@ -423,6 +427,8 @@ export type ActivityItem = { at: string } & (
       category_id: number | null;
       status: "open" | "settled";
       settled_at: string | null;
+      /** "treat" when I treated them instead of paying back. */
+      settled_by?: string | null;
     }
   | {
       type: "bank";

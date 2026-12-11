@@ -1,5 +1,6 @@
-"""Paybacks: money someone returns settles their open dues, oldest expense first. A payback can
-be changed or deleted later; see `edit_payback`."""
+"""Paybacks: money someone returns settles their open dues, oldest expense first. A treat (they
+bought me something instead of paying back) settles them the same way, with no money coming in. A
+payback can be changed or deleted later; see `edit_payback`."""
 
 from __future__ import annotations
 
@@ -82,7 +83,8 @@ def settle(s: Session, user_id: int, data: SettlementIn) -> list[Settlement]:
         raise ApiError(
             422,
             "overpaid",
-            f"{person.name} owes you {rupees(owed)}, less than the {rupees(data.amount_paise)} payback",
+            f"{person.name} owes you {rupees(owed)}, less than the {rupees(data.amount_paise)} "
+            + ("the treat clears" if data.treat else "payback"),
         )
 
     created: list[Settlement] = []
@@ -93,7 +95,7 @@ def settle(s: Session, user_id: int, data: SettlementIn) -> list[Settlement]:
             continue
         settlement = Settlement(
             amount_paise=take,
-            method="txn" if txn is not None else "cash",
+            method="treat" if data.treat else "txn" if txn is not None else "cash",
             bank_txn_id=txn.id if txn is not None else None,
             settled_at=settled_at,
         )

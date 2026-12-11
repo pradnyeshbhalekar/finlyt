@@ -96,7 +96,46 @@ def repay(
     return expense
 
 
-def repay_from_request(s: Session, user_id: int, data: RepayIn, note: str | None) -> Expense:
+def treat_back(s: Session, user_id: int, person: Person, amount_paise: int, *, when: datetime) -> list[Debt]:
+    """I treated `person` instead of paying them back: it clears `amount_paise` of what I owe them,
+    oldest first. No repayment expense is made (the treat, if I paid for it, is its own expense).
+    A debt only partly cleared is split: the cleared part is settled, the rest stays owed."""
+    debts = open_debts(s, user_id, person.id)
+    owed = sum(d.amount_paise for d in debts)
+    if not debts:
+        raise ApiError(422, "unknown_person", f"You don't owe {person.name} anything")
+    if amount_paise > owed:
+        raise ApiError(
+            422, "repay_mismatch", f"You owe {person.name} {rupees(owed)}, less than the {rupees(amount_paise)} the treat clears"
+        )
+    settled: list[Debt] = []
+    remaining = amount_paise
+    for debt in debts:
+        if remaining == 0:
+            break
+        if debt.amount_paise > remaining:
+            part = Debt(
+                user_id=user_id,
+                person_id=debt.person_id,
+                description=debt.description,
+                category_id=debt.category_id,
+                amount_paise=remaining,
+                occurred_at=debt.occurred_at,
+                note_raw=debt.note_raw,
+            )
+            s.add(part)
+            debt.amount_paise -= remaining
+            debt = part
+        debt.status = "settled"
+        debt.settled_at = when
+        debt.settled_by = "treat"
+        remaining -= debt.amount_paise
+        settled.append(debt)
+    s.flush()
+    return settled
+
+
+def _person_i_owe(s: Session, user_id: int, data: RepayIn) -> Person:
     if data.person_id is not None:
         person = s.scalar(select(Person).where(Person.id == data.person_id, Person.user_id == user_id))
     else:
@@ -105,6 +144,15 @@ def repay_from_request(s: Session, user_id: int, data: RepayIn, note: str | None
         person = find_person(s, user_id, data.person_name or "")
     if person is None:
         raise ApiError(422, "unknown_person", f"You don't owe {data.person_name or 'them'} anything")
+    return person
+
+
+def repay_from_request(s: Session, user_id: int, data: RepayIn, note: str | None) -> Expense | None:
+    """Paying back by money makes a repayment expense; by a treat, none (returns None)."""
+    person = _person_i_owe(s, user_id, data)
+    if data.treat:
+        treat_back(s, user_id, person, data.amount_paise, when=ensure_aware(data.paid_at) if data.paid_at else now_utc())
+        return None
     txn = None
     if data.bank_txn_id is not None:
         txn = s.scalar(select(BankTxn).where(BankTxn.id == data.bank_txn_id, BankTxn.user_id == user_id))
@@ -170,6 +218,8 @@ def debt_json(d: Debt) -> dict[str, Any]:
         "category_id": d.category_id,
         "status": d.status,
         "settled_at": to_ist_iso(d.settled_at),
+        # "treat" when I treated them instead of paying back.
+        "settled_by": d.settled_by,
         # The expense that paid it back, while it's settled.
         "expense_id": d.expense_id,
         "at": to_ist_iso(d.occurred_at),
@@ -194,6 +244,13 @@ def update_debt(s: Session, user_id: int, debt: Debt, patch: DebtPatch) -> Debt:
             patch.person_name is not None and " ".join(patch.person_name.split()).lower() != debt.person.name.lower()
         )
         new_amount = patch.amount_paise is not None and patch.amount_paise != debt.amount_paise
+        if (new_person or new_amount) and debt.settled_by == "treat":
+            raise ApiError(
+                409,
+                "debt_settled",
+                f"You treated {debt.person.name} for this, so who and how much stay as they are. "
+                "To change them, delete it and add it again.",
+            )
         if new_person or new_amount:
             raise ApiError(
                 409,

@@ -20,6 +20,7 @@ export function proposalToCommit(p: Proposal, noteRaw: string | null): LogCommit
       amount_paise: s.amount_paise,
       bank_txn_id: s.bank_txn_id,
       settled_at: s.settled_at,
+      treat: s.treat,
     })),
     transfers: p.transfers.map((t) => t.bank_txn_id),
     ignored: p.ignored.map((t) => t.bank_txn_id),
@@ -37,6 +38,7 @@ export function proposalToCommit(p: Proposal, noteRaw: string | null): LogCommit
       bank_txn_id: r.bank_txn_id,
       account_id: r.account_id ?? undefined,
       paid_at: r.paid_at,
+      treat: r.treat,
     })),
   };
 }
@@ -70,11 +72,13 @@ export function savedMessage(body: LogCommit): string {
   const parts: string[] = [];
   const n = body.expenses.length;
   if (n) parts.push(`${n} ${n === 1 ? "entry" : "entries"}`);
-  const s = body.settlements.length;
+  const treats = body.settlements.filter((x) => x.treat).length + (body.repayments ?? []).filter((x) => x.treat).length;
+  const s = body.settlements.filter((x) => !x.treat).length;
   if (s) parts.push(`${s} payback${s === 1 ? "" : "s"}`);
+  if (treats) parts.push(`${treats} treat${treats === 1 ? "" : "s"}`);
   const d = body.debts?.length ?? 0;
   if (d) parts.push(`${d} ${d === 1 ? "thing" : "things"} you owe`);
-  const r = body.repayments?.length ?? 0;
+  const r = (body.repayments ?? []).filter((x) => !x.treat).length;
   if (r) parts.push(`${r} paid back`);
   return parts.length ? `Saved ${parts.join(" and ")}` : "Saved";
 }

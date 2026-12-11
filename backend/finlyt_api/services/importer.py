@@ -480,6 +480,7 @@ def _save_one(s: Session, user_id: int, batch: ImportBatch, e: ImportEntryIn) ->
             RepayIn(person_name=e.person_name, amount_paise=e.amount_paise, account_id=account_id, paid_at=e.occurred_at),
             e.note_raw,
         )
+        assert expense is not None  # paid back with money, not a treat
         expense.source = "import"
         expense.import_batch_id = batch.id
     s.flush()
