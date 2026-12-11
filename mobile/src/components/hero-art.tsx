@@ -151,7 +151,7 @@ export function PlanPreview() {
           <View className="flex-row items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1">
             <Coin size={16} variant="bare" />
             <Txt weight="medium" tone="accent" className="text-xs">
-              ₹1,240 saved for surprises
+              ₹1,240 under your limits
             </Txt>
           </View>
         </View>

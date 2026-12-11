@@ -196,7 +196,7 @@ function fullTour(reviewBeforeSave: boolean): TourStep[] {
       route: "/plan",
       icon: Target,
       title: "Plan your month",
-      text: "A short chat sets your budget and a daily limit. What you don't spend is saved for surprises. Savings goals live here too.",
+      text: "A short chat sets your budget and a daily limit. What you don't spend adds up for surprises. Savings goals live here too.",
       radius: 28,
     },
     {

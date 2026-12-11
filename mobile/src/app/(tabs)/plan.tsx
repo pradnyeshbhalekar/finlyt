@@ -1,8 +1,8 @@
-// Plan: this month's budget, today's limit and what's left, what's been saved for surprises,
+// Plan: this month's budget, today's limit and what's left, how far under the limits you are,
 // the bigger spends set aside, and the Sunday check-in. Talk to Finlyt to make or change it, or
 // change the budget, the limits and what's set aside here directly (components/plan-edit.tsx).
 import { router } from "expo-router";
-import { BookmarkCheck, CalendarClock, CalendarRange, ChartColumn, Check, ChevronRight, Gauge, Luggage, MessagesSquare, PiggyBank, Plus, Repeat, ShieldCheck, Target, Wallet } from "lucide-react-native";
+import { BookmarkCheck, CalendarClock, CalendarRange, ChartColumn, Check, ChevronRight, Gauge, Luggage, MessagesSquare, PiggyBank, Plus, Repeat, Target, Wallet } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -380,7 +380,7 @@ export default function PlanOverview() {
 
         <Animated.View entering={appear(1)} className="mt-3 flex-row gap-3">
           <Stat
-            label={budget ? `${month} budget` : month}
+            label={budget ? `${month} spending` : month}
             value={formatPaise(st.spent_month_paise)}
             note={
               budget
@@ -394,9 +394,9 @@ export default function PlanOverview() {
           />
           {st.plan ? (
             <Stat
-              label={buffer >= 0 ? "Saved for surprises" : "Over plan"}
+              label={buffer >= 0 ? "Under your limits" : "Over your limits"}
               value={formatPaise(Math.abs(buffer))}
-              note="this month"
+              note="so far this month"
               danger={buffer < 0}
               accent={buffer > 0}
               onPress={() => setSheet("buffer")}
@@ -406,20 +406,29 @@ export default function PlanOverview() {
         </TourTarget>
 
         <Animated.View entering={appear(2)}>
-          <GroupLabel>Budget and limits</GroupLabel>
+          <GroupLabel>Your money in {month}</GroupLabel>
           <Group>
             <GroupItem
               first
               icon={Wallet}
-              title={`${month} budget`}
+              title="To spend"
               subtitle={
                 budget
-                  ? `${formatPaise(st.spent_month_paise)} spent${st.planned_left_paise > 0 ? `, ${formatPaise(st.planned_left_paise)} set aside` : ""}`
+                  ? `${formatPaise(st.spent_month_paise)} spent so far${st.income_paise ? ` · from your ${formatPaise(st.income_paise)} pay` : ""}`
                   : "Not set yet"
               }
               trailing={budget ? <Txt weight="semibold">{formatPaise(budget)}</Txt> : undefined}
               onPress={() => setSheet("budget")}
             />
+            {st.outside_budget_paise != null && st.outside_budget_paise > 0 ? (
+              <GroupItem
+                icon={PiggyBank}
+                title="To save"
+                subtitle="The rest of your pay. Not touched by your limits"
+                trailing={<Txt weight="semibold">{formatPaise(st.outside_budget_paise)}</Txt>}
+                onPress={() => router.push("/saving")}
+              />
+            ) : null}
             <GroupItem
               icon={Gauge}
               title="Daily limit"
@@ -435,43 +444,24 @@ export default function PlanOverview() {
             {st.plan ? (
               <GroupItem
                 icon={CalendarRange}
-                title="This week and the next ones"
-                subtitle="Each day's limit. Choose your bigger days"
+                title="Day by day"
+                subtitle="This week and the next. Choose your bigger days"
                 onPress={() => router.push("/plan/weeks")}
-              />
-            ) : null}
-            {spare != null && st.spare_for === "cushion" ? (
-              <GroupItem
-                icon={ShieldCheck}
-                title="Cushion"
-                subtitle="Budget your limits don't use, kept for surprises. Tap to decide again"
-                trailing={<Txt weight="semibold">{formatPaise(spare)}</Txt>}
-                onPress={() => setSpareFor.mutate(null)}
-              />
-            ) : null}
-            {st.outside_budget_paise != null && st.outside_budget_paise > 0 ? (
-              <GroupItem
-                icon={PiggyBank}
-                title="Outside the budget"
-                subtitle={`The rest of your ${formatPaise(st.income_paise ?? 0)} take-home: what you save`}
-                trailing={<Txt weight="semibold">{formatPaise(st.outside_budget_paise)}</Txt>}
-                onPress={() => router.push("/saving")}
               />
             ) : null}
           </Group>
           {spare != null && st.spare_for == null ? (
             <View className="mt-3 rounded-3xl border border-line px-4 py-3">
               <Txt weight="semibold" className="text-sm">
-                {formatPaise(spare)} of your budget isn&apos;t planned for anything. What is it for?
+                {formatPaise(spare)} left over
               </Txt>
               <Txt tone="muted" className="mt-0.5 text-xs">
-                Your limits and what&apos;s set aside use {formatPaise(budget - spare)} of the {formatPaise(budget)} by the end
-                of {month}.
+                Your daily limit won&apos;t use all of it by the end of {month}.
               </Txt>
               <View className="mt-3 flex-row flex-wrap">
-                <Chip label="Keep it as a cushion" selected={false} onPress={() => setSpareFor.mutate("cushion")} />
+                <Chip label="Raise my daily limit" selected={false} onPress={() => setSheet("limits")} />
                 <Chip
-                  label="Add it to saving"
+                  label="Save it"
                   selected={false}
                   onPress={() => {
                     // Only offered: the budget sheet opens with the smaller budget, nothing is saved yet.
@@ -479,8 +469,7 @@ export default function PlanOverview() {
                     setSheet("budget");
                   }}
                 />
-                <Chip label="Set it aside for something" selected={false} onPress={() => setItem("new")} />
-                <Chip label="Raise my daily limits" selected={false} onPress={() => setSheet("limits")} />
+                <Chip label="Leave it" selected={false} onPress={() => setSpareFor.mutate("cushion")} />
               </View>
               {setSpareFor.error ? (
                 <Txt tone="danger" className="text-xs">
@@ -490,12 +479,13 @@ export default function PlanOverview() {
             </View>
           ) : null}
           {fit && fit.spare_paise < 0 ? (
-            <Txt tone="warn" className="mt-2 px-1 text-sm leading-5">
-              {fit.room_paise <= 0
-                ? `Spent and set aside already use up the ${month} budget. `
-                : `Your limits come to ${formatPaise(fit.projected_paise)} by the end of ${month}, ${formatPaise(-fit.spare_paise)} more than the ${formatPaise(fit.room_paise)} left. `}
-              Change the budget, the limits or what&apos;s set aside, or leave it as it is.
-            </Txt>
+            <Pressable onPress={() => setSheet("limits")} accessibilityRole="button" className="mt-2 px-1 active:opacity-70">
+              <Txt tone="warn" className="text-sm leading-5">
+                {fit.room_paise <= 0
+                  ? `You've used up the ${month} money to spend. Tap to change your daily limit.`
+                  : `Your daily limit needs ${formatPaise(-fit.spare_paise)} more than you have left to spend. Tap to lower it.`}
+              </Txt>
+            </Pressable>
           ) : null}
         </Animated.View>
 
@@ -579,11 +569,11 @@ export default function PlanOverview() {
 
       <Sheet visible={sheet === "buffer"} onClose={() => setSheet(null)}>
         <Txt weight="semibold" className="text-lg">
-          {buffer >= 0 ? `${formatPaise(buffer)} saved for surprises` : `${formatPaise(-buffer)} over plan`}
+          {buffer >= 0 ? `${formatPaise(buffer)} under your limits` : `${formatPaise(-buffer)} over your limits`}
         </Txt>
         <Txt tone="muted" className="mt-2 text-base leading-6">
-          Whatever you don&apos;t spend under each day&apos;s limit is kept aside here for unplanned things. Going over a
-          day&apos;s limit takes it back out. It&apos;s never added to later days.
+          Each day you spend less than the limit, the difference adds up here. Going over takes it back out. Use it
+          for surprises: it doesn&apos;t raise later days&apos; limits.
         </Txt>
         <Button label="Got it" variant="secondary" onPress={() => setSheet(null)} className="mt-5" />
       </Sheet>
