@@ -954,3 +954,18 @@ def get_trip_planner() -> TripPlanner:
             FallbackPlanner(gemini, groq), schema=GTripTurn, opening="(Trip planning started.)"
         )
     return extensions["finlyt.trip_planner"]
+
+
+def get_forecaster():
+    """The weekly forecast (services/forecast.py): the check-in's models, answering in its shape.
+    Tests put a fake here."""
+    extensions = current_app.extensions
+    if "finlyt.forecaster" not in extensions:
+        from .services.forecast import GForecast
+
+        settings, groq = _providers()
+        gemini = GeminiPlanner(settings) if settings.gemini_api_key else None
+        if gemini is not None:
+            gemini.handoff = groq is not None
+        extensions["finlyt.forecaster"] = partial(FallbackPlanner(gemini, groq), schema=GForecast, opening="(Forecast.)")
+    return extensions["finlyt.forecaster"]

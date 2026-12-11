@@ -14,6 +14,7 @@ import { CategoryBadge } from "@/components/category-icon";
 import { Group, GroupItem, GroupLabel } from "@/components/group";
 import { BudgetSheet, LimitsSheet, PlannedItemSheet, shortDate } from "@/components/plan-edit";
 import { TourTarget } from "@/components/tour";
+import { WeekAhead, type SetAsideDraft } from "@/components/week-ahead";
 import { formatClock, TimePickerSheet } from "@/components/time-picker";
 import { Button, Chip, Icon, Sheet, Txt } from "@/components/ui";
 import { useDeletePlannedItem, useSetSpareFor, type EditablePlanStatus } from "@/lib/edit-plan";
@@ -91,6 +92,8 @@ export default function PlanOverview() {
   const setSpareFor = useSetSpareFor();
   // The set-aside item open in its sheet, or "new" to add one.
   const [item, setItem] = useState<PlannedItem | "new" | null>(null);
+  // A new set-aside item filled in from the week's forecast.
+  const [itemStart, setItemStart] = useState<SetAsideDraft | null>(null);
   const removeItem = useDeletePlannedItem();
   const memory = useMemory();
   const goals = useGoals();
@@ -259,9 +262,13 @@ export default function PlanOverview() {
       <LimitsSheet visible={sheet === "limits"} onClose={() => setSheet(null)} st={st} />
       <PlannedItemSheet
         visible={item !== null}
-        onClose={() => setItem(null)}
+        onClose={() => {
+          setItem(null);
+          setItemStart(null);
+        }}
         st={st}
         item={item === "new" ? null : item}
+        start={itemStart}
         categories={meta.data?.categories ?? []}
         commitment={commitmentFor(item)}
         onDelete={(id) => removeItem.mutate(id)}
@@ -404,6 +411,19 @@ export default function PlanOverview() {
           ) : null}
         </Animated.View>
         </TourTarget>
+
+        {st.plan ? (
+          <Animated.View entering={appear(2)}>
+            <WeekAhead
+              onSetAside={(draft) => {
+                setItemStart(draft);
+                setItem("new");
+              }}
+              onLimits={() => setSheet("limits")}
+              onDays={() => router.push("/plan/weeks")}
+            />
+          </Animated.View>
+        ) : null}
 
         <Animated.View entering={appear(2)}>
           <GroupLabel>Your money in {month}</GroupLabel>

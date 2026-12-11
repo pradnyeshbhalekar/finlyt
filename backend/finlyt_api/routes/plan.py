@@ -7,10 +7,10 @@ from flask import Blueprint
 from ..auth import current_user
 from ..db import get_session
 from ..errors import ApiError
-from ..gemini import get_planner, tidy_reply
+from ..gemini import get_forecaster, get_planner, tidy_reply
 from ..schemas import CheckInIn, PlanChatIn, PlanIn, PlannedItemIn
 from ..schemas_plan import BudgetIn, LimitsIn, PlanDayIn, PlannedItemPatch, SpareIn
-from ..services import habits, memory, planning
+from ..services import forecast, habits, memory, planning
 from ..timeutil import today_ist
 from ..validation import parse_body
 
@@ -193,6 +193,22 @@ def set_limits():
 def plan_weeks():
     """This week and the ones after it, day by day, with the bigger days I've chosen."""
     return planning.weeks(get_session(), current_user().id, today_ist())
+
+
+@bp.get("/plan/forecast")
+def plan_forecast():
+    """This week's forecast if it's been worked out (`forecast` null until then)."""
+    return forecast.get(get_session(), current_user().id, today_ist())
+
+
+@bp.post("/plan/forecast")
+def make_forecast():
+    """Work out this week's forecast with AI (again), keep it and return it."""
+    s = get_session()
+    user_id = current_user().id
+    out = forecast.make(s, user_id, today_ist(), get_forecaster)
+    s.commit()
+    return out
 
 
 @bp.put("/plan/days/<day>")

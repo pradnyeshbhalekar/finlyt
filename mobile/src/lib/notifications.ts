@@ -174,6 +174,23 @@ export async function scheduleReminders(times?: ReminderTime[]): Promise<number>
       channelId: REMINDER_CHANNEL,
     },
   });
+  // The week ahead (the Plan tab's forecast) on the check-in day's morning: 9:00, or half an hour
+  // before the check-in if that's earlier. The numbers are worked out when the Plan tab opens.
+  const at = Math.min(9 * 60, Math.max(checkIn.hour * 60 + checkIn.minute - 30, 0));
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: "Your week ahead is ready",
+      body: "What you'll likely spend this week, and the extras you mentioned. Tap to see.",
+      data: { url: "/plan" },
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+      weekday: ((checkIn.weekday + 1) % 7) + 1,
+      hour: Math.floor(at / 60),
+      minute: at % 60,
+      channelId: REMINDER_CHANNEL,
+    },
+  });
   return list.length;
 }
 

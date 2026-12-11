@@ -369,6 +369,24 @@ class SpendingPlan(Base):
     updated_at: Mapped[datetime] = _updated()
 
 
+class Forecast(Base):
+    """The week ahead, worked out by AI once a week (on the check-in day, or when first asked that
+    week) and kept, so the free AI quota isn't spent on every visit: everyday spending from the plan
+    and how I really spend, plus extras for things I mentioned in notes and chats."""
+
+    __tablename__ = "forecasts"
+    __table_args__ = (UniqueConstraint("user_id", "week_start", name="uq_forecasts_user_week"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = _owner()
+    # The first day of the week it's for (the check-in weekday).
+    week_start: Mapped[date] = mapped_column(Date)
+    data: Mapped[dict] = mapped_column(JSONB, server_default=EMPTY_JSON)
+    model: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
 class PlanDay(Base):
     """What I said about one day: a bigger day (`big`), chosen ahead or by answering "yes" when
     Finlyt asked after the day went past its usual limit; or not one (`big` false: I answered

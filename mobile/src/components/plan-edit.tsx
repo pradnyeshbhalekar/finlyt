@@ -340,6 +340,7 @@ export function PlannedItemSheet({
   categories,
   commitment,
   onDelete,
+  start,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -348,11 +349,13 @@ export function PlannedItemSheet({
   categories: Category[];
   commitment?: string | null;
   onDelete: (id: number) => void;
+  /** A new item with these filled in (from the week's forecast); nothing is saved until Save. */
+  start?: { description: string; amount_paise: number | null; due_on: string | null } | null;
 }) {
   return (
     <Sheet visible={visible} onClose={onClose}>
       {visible ? (
-        <ItemForm st={st} item={item} categories={categories} commitment={commitment ?? null} onClose={onClose} onDelete={onDelete} />
+        <ItemForm st={st} item={item} start={item ? null : (start ?? null)} categories={categories} commitment={commitment ?? null} onClose={onClose} onDelete={onDelete} />
       ) : null}
     </Sheet>
   );
@@ -361,6 +364,7 @@ export function PlannedItemSheet({
 function ItemForm({
   st,
   item,
+  start,
   categories,
   commitment,
   onClose,
@@ -368,6 +372,7 @@ function ItemForm({
 }: {
   st: EditablePlanStatus;
   item: PlannedItem | null;
+  start: { description: string; amount_paise: number | null; due_on: string | null } | null;
   categories: Category[];
   commitment: string | null;
   onClose: () => void;
@@ -376,9 +381,11 @@ function ItemForm({
   const add = useAddPlannedItem();
   const change = useChangePlannedItem();
   const month = monthName(st);
-  const [description, setDescription] = useState(item?.description ?? "");
-  const [amountText, setAmountText] = useState(item ? String(item.amount_paise / 100) : "");
-  const [day, setDay] = useState<string | null>(item?.due_on ?? null);
+  const [description, setDescription] = useState(item?.description ?? start?.description ?? "");
+  const [amountText, setAmountText] = useState(
+    item ? String(item.amount_paise / 100) : start?.amount_paise ? String(start.amount_paise / 100) : "",
+  );
+  const [day, setDay] = useState<string | null>(item?.due_on ?? start?.due_on ?? null);
   const [picking, setPicking] = useState(false);
   const [categoryId, setCategoryId] = useState<number | null>(item?.category_id ?? null);
   const [error, setError] = useState<string | null>(null);
