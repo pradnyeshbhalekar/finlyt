@@ -28,7 +28,7 @@ const DOWN_MS = 220;
 const REST_MS = 140;
 
 /** A happy coin that hops, squashes a little as it lands, and casts a shadow that shrinks as it rises. */
-function JumpingCoin() {
+export function JumpingCoin() {
   const reduced = useReducedMotion();
   const lift = useSharedValue(0); // 0 on the ground, 1 at the top
   const squash = useSharedValue(0); // 1 just as it lands
@@ -93,6 +93,20 @@ export function ReadingCard({ slow, label = "Reading that…" }: { slow: boolean
             {SLOW_NOTE}
           </Txt>
         ) : null}
+      </View>
+    </Animated.View>
+  );
+}
+
+/** Just after a save: the same coin, hopping in the middle, with what was saved under it. */
+export function SavedCard({ message }: { message: string }) {
+  return (
+    <Animated.View entering={FadeInDown.duration(260)} exiting={FadeOut.duration(250)} className="mt-6 rounded-3xl bg-surface">
+      <View className="items-center px-4 py-5">
+        <JumpingCoin />
+        <Txt weight="semibold" className="mt-3 text-center">
+          {message}
+        </Txt>
       </View>
     </Animated.View>
   );

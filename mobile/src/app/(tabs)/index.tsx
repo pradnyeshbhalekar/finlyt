@@ -20,7 +20,7 @@ import { FirstSteps } from "@/components/first-steps";
 import { KeyboardAware } from "@/components/keyboard";
 import { CheckInNudge, SummaryTiles, TodayHero } from "@/components/home-summary";
 import { ProposalCard } from "@/components/proposal-card";
-import { ReadingCard } from "@/components/reading-card";
+import { ReadingCard, SavedCard } from "@/components/reading-card";
 import { BigDayAsk } from "@/components/big-day-ask";
 import { SalaryAsk, SalaryDaySheet, startedLine } from "@/components/salary-ask";
 import { SavingsAsk } from "@/components/savings-ask";
@@ -117,6 +117,15 @@ export default function Home() {
   const habitLine = saved ? pickAlert(saved.habits, prefs.habitAlerts) : null;
   // How a part of a trip is going, when what was saved went against one.
   const tripLine = saved?.trip?.find((n) => n.kind === "tagged")?.text ?? null;
+
+  // Just after a save the coin hops in the middle for a moment (the user wanted to see it then too).
+  const [cheered, setCheered] = useState<typeof saved>(null);
+  const cheer = saved != null && cheered !== saved;
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setCheered(saved), 2600);
+    return () => clearTimeout(timer);
+  }, [saved]);
 
   // The "Saved" toast goes away on its own, a little later when it has a habit to mention.
   useEffect(() => {
@@ -359,6 +368,7 @@ export default function Home() {
           )}
 
           {busy ? <ReadingCard slow={slow} /> : null}
+          {cheer && saved && !busy && !pending ? <SavedCard message={saved.message} /> : null}
 
           {/* The answer slides in where "Reading that…" was. */}
           {pending && !busy ? (
