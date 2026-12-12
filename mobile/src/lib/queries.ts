@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { File } from "expo-file-system";
 
 import { api, queryString } from "./api";
+import { scheduleMidweek } from "./notifications";
 import type {
   Account,
   ActivityPage,
@@ -17,6 +18,7 @@ import type {
   AskThread,
   AskThreadList,
   AskTurn,
+  ActivityItem,
   Balances,
   BankTxnItem,
   ChatMessage,
@@ -80,8 +82,10 @@ export function useExpense(id: number) {
 /** Refetch everything money-related, e.g. after something was saved or settled. */
 export function useRefreshMoney() {
   const queryClient = useQueryClient();
-  return () =>
-    Promise.all([
+  return () => {
+    // The midweek warning says what's used of the week: worked out again after every change.
+    void scheduleMidweek();
+    return Promise.all([
       queryClient.invalidateQueries({ queryKey: ["stats"] }),
       queryClient.invalidateQueries({ queryKey: ["expenses"] }),
       queryClient.invalidateQueries({ queryKey: ["meta"] }),
@@ -95,7 +99,9 @@ export function useRefreshMoney() {
       queryClient.invalidateQueries({ queryKey: ["habits"] }),
       queryClient.invalidateQueries({ queryKey: ["saving"] }),
       queryClient.invalidateQueries({ queryKey: ["trips"] }),
+      queryClient.invalidateQueries({ queryKey: ["monthly"] }),
     ]);
+  };
 }
 
 /** Change an entry (only the fields sent change): its day, what it was for, its category, or how
@@ -283,6 +289,17 @@ export function useActivity() {
     queryFn: ({ pageParam }) =>
       api<ActivityPage>(`/api/activity${queryString({ limit: 60, before: pageParam ?? undefined })}`),
     getNextPageParam: (last) => last.next_before,
+  });
+}
+
+/** History's search: entries and money owed by amount, name, what it was, category or day. */
+export function useActivitySearch(q: string) {
+  return useQuery({
+    queryKey: ["activity", "search", q],
+    queryFn: () =>
+      api<{ items: ActivityItem[]; total_paise: number; more: boolean }>(`/api/activity/search${queryString({ q })}`),
+    enabled: q.length > 0,
+    placeholderData: (previous) => previous,
   });
 }
 

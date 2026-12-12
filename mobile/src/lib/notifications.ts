@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { Platform } from "react-native";
 
 import { api } from "./api";
+import type { PlanWeeks } from "./types";
 
 export const REMINDER_CHANNEL = "reminders";
 const TIMES_KEY = "finlyt.reminderTimes";
@@ -191,7 +192,48 @@ export async function scheduleReminders(times?: ReminderTime[]): Promise<number>
       channelId: REMINDER_CHANNEL,
     },
   });
+  await scheduleMidweek();
   return list.length;
+}
+
+const MIDWEEK_ID = "finlyt-midweek";
+
+function rupees(paise: number): string {
+  return `₹${Math.round(paise / 100).toLocaleString("en-IN")}`;
+}
+
+/**
+ * The midweek warning: on the 4th day of the check-in week at 8 pm, what's used of the week's limits
+ * and what's left for the days after. Spending only changes when something is logged here, so it's
+ * worked out again after every save (and on launch) and stays right. Nothing if the week has no
+ * limits or that evening has passed.
+ */
+export async function scheduleMidweek(): Promise<void> {
+  try {
+    await Notifications.cancelScheduledNotificationAsync(MIDWEEK_ID).catch(() => undefined);
+    const data = await api<PlanWeeks>("/api/plan/weeks");
+    const week = data.weeks[0];
+    if (!week || !week.limit_total_paise) return;
+    const [y, m, d] = week.start.split("-").map(Number);
+    const at = new Date(y, m - 1, d + 3, 20, 0, 0);
+    if (at.getTime() <= Date.now() + 60_000) return;
+    const used = week.spent_paise;
+    const left = week.limit_total_paise - used;
+    await Notifications.scheduleNotificationAsync({
+      identifier: MIDWEEK_ID,
+      content: {
+        title: left >= 0 ? `${rupees(left)} left for the rest of the week` : `${rupees(-left)} over this week's limits`,
+        body:
+          left >= 0
+            ? `${rupees(used)} of ${rupees(week.limit_total_paise)} used so far, 3 days to go.`
+            : `${rupees(used)} spent against ${rupees(week.limit_total_paise)}, with 3 days to go. Tap to see what you can do.`,
+        data: { url: "/plan" },
+      },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: REMINDER_CHANNEL },
+    });
+  } catch (e) {
+    console.warn("[midweek] couldn't schedule", e);
+  }
 }
 
 export async function saveReminderTimes(times: ReminderTime[]): Promise<number> {

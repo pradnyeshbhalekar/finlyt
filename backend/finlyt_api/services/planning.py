@@ -216,6 +216,14 @@ class MonthNumbers:
     marks: dict[date, PlanDay] = field(default_factory=dict)
     # Everything spent each day of the month, set-aside things and trips included.
     total_by_day: dict[date, int] = field(default_factory=dict)
+    # Monthly things (services/monthly.py): set aside first, and what's been paid on each this month.
+    monthly: list[Any] = field(default_factory=list)
+    monthly_paid: dict[int, int] = field(default_factory=dict)
+
+    @property
+    def monthly_left(self) -> int:
+        """What monthly things still need this month (paid more than its amount: nothing more)."""
+        return sum(max(t.amount_paise - self.monthly_paid.get(t.id, 0), 0) for t in self.monthly)
 
     def plan_on(self, day: date) -> SpendingPlan | None:
         current = None
@@ -250,7 +258,7 @@ class MonthNumbers:
             used = min(absorbed.get(item.category_id, 0), item.amount_paise)
             absorbed[item.category_id] = absorbed.get(item.category_id, 0) - used
             left += item.amount_paise - used
-        return left + self.trips_left
+        return left + self.trips_left + self.monthly_left
 
     def everyday_on(self, day: date) -> int:
         return self.flexible_by_day.get(day, 0) if day >= self.period.start else self.before_month_by_day.get(day, 0)
@@ -353,9 +361,12 @@ def load_month(s: Session, user_id: int, today: date) -> MonthNumbers:
         )
     )
     weekday = s.scalar(select(User.check_in_weekday).where(User.id == user_id))
+    from . import monthly
+
     numbers = MonthNumbers(
         today=today, period=period, budget=budget, plans=plans, items=items, weekday=6 if weekday is None else weekday
     )
+    numbers.monthly = monthly.active(s, user_id)
 
     first_week = week_start(first, numbers.weekday)
     numbers.marks = {
@@ -363,30 +374,37 @@ def load_month(s: Session, user_id: int, today: date) -> MonthNumbers:
     }
     if first_week < first:
         before_start, before_end = ist_day_bounds(first_week, first - timedelta(days=1))
-        for occurred_at, share in s.execute(
-            select(Expense.occurred_at, Expense.my_share_paise).where(
+        for occurred_at, share, description in s.execute(
+            select(Expense.occurred_at, Expense.my_share_paise, Expense.description).where(
                 Expense.user_id == user_id,
                 Expense.occurred_at >= before_start,
                 Expense.occurred_at < before_end,
                 Expense.trip_id.is_(None),
             )
         ).all():
+            if monthly.match(numbers.monthly, description):
+                continue  # a monthly thing never counts against a day
             day = occurred_at.astimezone(IST).date()
             numbers.before_month_by_day[day] = numbers.before_month_by_day.get(day, 0) + share
 
     start, end = ist_day_bounds(first, today)
     expenses = s.execute(
-        select(Expense.occurred_at, Expense.category_id, Expense.my_share_paise, Expense.trip_id)
+        select(Expense.occurred_at, Expense.category_id, Expense.my_share_paise, Expense.trip_id, Expense.description)
         .where(Expense.user_id == user_id, Expense.occurred_at >= start, Expense.occurred_at < end)
         .order_by(Expense.occurred_at, Expense.id)
     ).all()
     room = numbers.planned_by_category()  # what each planned category can still absorb
-    for occurred_at, category_id, share, trip_id in expenses:
+    for occurred_at, category_id, share, trip_id, description in expenses:
         numbers.spent += share
         on_day = occurred_at.astimezone(IST).date()
         numbers.total_by_day[on_day] = numbers.total_by_day.get(on_day, 0) + share
         if trip_id is not None:
             continue  # the trip's budget covers it, not a planned item or the day's limit
+        thing = monthly.match(numbers.monthly, description)
+        if thing is not None:
+            # A monthly thing: paid from what was set aside for it, never against the day.
+            numbers.monthly_paid[thing.id] = numbers.monthly_paid.get(thing.id, 0) + share
+            continue
         if category_id is not None:
             numbers.spent_by_category[category_id] = numbers.spent_by_category.get(category_id, 0) + share
         absorbed = 0
@@ -469,6 +487,9 @@ def status(s: Session, user_id: int, today: date) -> dict[str, Any]:
         "planned_total_paise": n.planned_total,
         "planned_left_paise": n.planned_left,
         "trips_left_paise": n.trips_left,
+        # Monthly things (recharge, subscriptions): what they come to, and what's still set aside.
+        "monthly_total_paise": sum(t.amount_paise for t in n.monthly),
+        "monthly_left_paise": n.monthly_left,
         "planned_items": items,
         "plan": plan_json(plan) if plan else None,
         "today_spent_paise": today_spent,
@@ -570,6 +591,11 @@ def build_context(s: Session, user_id: int, today: date) -> str:
             lines.append(f"- {item.description}: {rupees(item.amount_paise)}{when} ({category}), {rupees(used)} spent{passed}")
     else:
         lines.append("No planned items yet this month.")
+    for t in n.monthly:
+        lines.append(
+            f"Monthly thing (set aside automatically every month; never a planned item, never against a day): "
+            f"{t.name}, {rupees(t.amount_paise)}, {rupees(n.monthly_paid.get(t.id, 0))} paid this month."
+        )
     for hold in n.trip_holds:
         lines.append(
             f"Trip set aside (its own budget, planned separately; not a planned item): {hold['name']}, "
@@ -671,7 +697,7 @@ def resolve_plan(s: Session, user_id: int, today: date, g) -> dict[str, Any]:
                 f"{item['description']} was for {date.fromisoformat(item['due_on']).strftime('%-d %b')}: "
                 f"{rupees(item['amount_paise'] - used)} is still set aside for it"
             )
-    planned_left = sum(i["amount_paise"] - i["spent_paise"] for i in items) + n.trips_left
+    planned_left = sum(i["amount_paise"] - i["spent_paise"] for i in items) + n.trips_left + n.monthly_left
     suggested = n.suggested_daily_limit(budget, planned_left) or 0
     available = n.available(budget, planned_left) or 0
     daily = floor10(to_paise(g.daily_limit)) if g.daily_limit else suggested
@@ -704,6 +730,9 @@ def resolve_plan(s: Session, user_id: int, today: date, g) -> dict[str, Any]:
         "spent_by_category": {str(cid): paise for cid, paise in n.spent_by_category.items()},
         "trips": n.trip_holds,
         "trips_left_paise": n.trips_left,
+        # Monthly things (recharge, subscriptions): what they come to, and what's still set aside.
+        "monthly_total_paise": sum(t.amount_paise for t in n.monthly),
+        "monthly_left_paise": n.monthly_left,
         # How my logged days usually go (last 4 weeks), for the card's suggestions.
         "typical_day_paise": typical,
         "busy_day_paise": busy,

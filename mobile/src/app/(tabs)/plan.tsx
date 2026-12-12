@@ -15,6 +15,8 @@ import { Group, GroupItem, GroupLabel } from "@/components/group";
 import { BudgetSheet, LimitsSheet, PlannedItemSheet, shortDate } from "@/components/plan-edit";
 import { TourTarget } from "@/components/tour";
 import { WeekAhead, type SetAsideDraft } from "@/components/week-ahead";
+import { MonthlyAsk } from "@/components/monthly-ask";
+import { OverCard } from "@/components/over-card";
 import { formatClock, TimePickerSheet } from "@/components/time-picker";
 import { Button, Chip, Icon, Sheet, Txt } from "@/components/ui";
 import { useDeletePlannedItem, useSetSpareFor, type EditablePlanStatus } from "@/lib/edit-plan";
@@ -89,6 +91,8 @@ export default function PlanOverview() {
   const [sheet, setSheet] = useState<"limits" | "buffer" | "budget" | null>(null);
   // The budget sheet opened with an amount to offer (the budget without its spare).
   const [budgetStart, setBudgetStart] = useState<number | null>(null);
+  // The limits sheet opened with a lower usual day offered (to make up going over).
+  const [limitsStart, setLimitsStart] = useState<number | null>(null);
   const setSpareFor = useSetSpareFor();
   // The set-aside item open in its sheet, or "new" to add one.
   const [item, setItem] = useState<PlannedItem | "new" | null>(null);
@@ -259,7 +263,15 @@ export default function PlanOverview() {
         st={st}
         start={budgetStart}
       />
-      <LimitsSheet visible={sheet === "limits"} onClose={() => setSheet(null)} st={st} />
+      <LimitsSheet
+        visible={sheet === "limits"}
+        onClose={() => {
+          setSheet(null);
+          setLimitsStart(null);
+        }}
+        st={st}
+        startDaily={limitsStart}
+      />
       <PlannedItemSheet
         visible={item !== null}
         onClose={() => {
@@ -382,6 +394,17 @@ export default function PlanOverview() {
               ) : null}
             </Pressable>
             <BigDayAsk />
+            <OverCard
+              st={st}
+              onLimits={(daily) => {
+                setLimitsStart(daily);
+                setSheet("limits");
+              }}
+              onBudget={(amount) => {
+                setBudgetStart(amount);
+                setSheet("budget");
+              }}
+            />
           </Animated.View>
         ) : null}
 
@@ -461,6 +484,17 @@ export default function PlanOverview() {
               }
               onPress={() => setSheet("limits")}
             />
+            <GroupItem
+              icon={Repeat}
+              title="Monthly things"
+              subtitle={
+                st.monthly_total_paise
+                  ? `Recharge, subscriptions: kept off your days${st.monthly_left_paise ? ` · ${formatPaise(st.monthly_left_paise)} still to pay` : ""}`
+                  : "Recharge, Spotify, YouTube: kept off your daily limit"
+              }
+              trailing={st.monthly_total_paise ? <Txt weight="semibold">{formatPaise(st.monthly_total_paise)}</Txt> : undefined}
+              onPress={() => router.push("/monthly")}
+            />
             {st.plan ? (
               <GroupItem
                 icon={CalendarRange}
@@ -470,6 +504,7 @@ export default function PlanOverview() {
               />
             ) : null}
           </Group>
+          <MonthlyAsk />
           {spare != null && st.spare_for == null ? (
             <View className="mt-3 rounded-3xl border border-line px-4 py-3">
               <Txt weight="semibold" className="text-sm">

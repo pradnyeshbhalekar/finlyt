@@ -148,11 +148,22 @@ function BudgetForm({ st, start, onClose }: { st: EditablePlanStatus; start: num
 
 // ── The limits ───────────────────────────────────────────────────────────────
 
-export function LimitsSheet({ visible, onClose, st }: { visible: boolean; onClose: () => void; st: EditablePlanStatus }) {
-  return <Sheet visible={visible} onClose={onClose}>{visible ? <LimitsForm st={st} onClose={onClose} /> : null}</Sheet>;
+export function LimitsSheet({
+  visible,
+  onClose,
+  st,
+  startDaily,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  st: EditablePlanStatus;
+  /** A usual-day limit to start from (offered, e.g. to make up going over); saved only on Save. */
+  startDaily?: number | null;
+}) {
+  return <Sheet visible={visible} onClose={onClose}>{visible ? <LimitsForm st={st} onClose={onClose} startDaily={startDaily ?? null} /> : null}</Sheet>;
 }
 
-function LimitsForm({ st, onClose }: { st: EditablePlanStatus; onClose: () => void }) {
+function LimitsForm({ st, onClose, startDaily }: { st: EditablePlanStatus; onClose: () => void; startDaily: number | null }) {
   const save = useSetLimits();
   const month = monthName(st);
   const room = everydayRoom(st);
@@ -160,7 +171,10 @@ function LimitsForm({ st, onClose }: { st: EditablePlanStatus; onClose: () => vo
   const flat = room != null && room > 0 ? floor10(room / Math.max(days, 1)) : 0;
   const saved = currentLimits(st);
   // Without limits yet, it starts from one that fits (or ₹100), to change before saving.
-  const [limits, setLimits] = useState<Limits>(() => saved ?? { daily: flat >= 1000 ? flat : 10000, bigDays: 0, big: 0 });
+  const [limits, setLimits] = useState<Limits>(() => {
+    const start = saved ?? { daily: flat >= 1000 ? flat : 10000, bigDays: 0, big: 0 };
+    return startDaily ? { ...start, daily: startDaily, big: start.big <= startDaily ? startDaily + 5000 : start.big } : start;
+  });
   const [error, setError] = useState<string | null>(null);
   const fits = room == null || (room > 0 && projected(limits, days) <= room);
   const unchanged =

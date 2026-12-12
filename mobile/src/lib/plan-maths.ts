@@ -25,7 +25,7 @@ export function everydayLeft(plan: ProposedPlan, budget: number, items: PlannedI
     // An older server: only its own figure, moved by the budget change.
     return plan.available_paise + (budget - plan.monthly_budget_paise);
   }
-  return budget - plan.spent_month_paise - setAsideLeft(items, plan.spent_by_category) - (plan.trips_left_paise ?? 0);
+  return budget - plan.spent_month_paise - setAsideLeft(items, plan.spent_by_category) - (plan.trips_left_paise ?? 0) - (plan.monthly_left_paise ?? 0);
 }
 
 export type Limits = { daily: number; bigDays: number; big: number };

@@ -323,6 +323,9 @@ export type PlanStatus = {
   today_left_paise: number | null;
   /** Kept aside from days under the limit, for unplanned things. */
   buffer_paise: number;
+  /** Monthly things (recharge, subscriptions): what they come to, and what's still set aside. */
+  monthly_total_paise?: number;
+  monthly_left_paise?: number;
   available_paise: number | null;
   suggested_daily_limit_paise: number | null;
   /** The weekly check-in day, Monday 0 to Sunday 6. */
@@ -348,6 +351,8 @@ export type ProposedPlan = {
   spent_by_category?: Record<string, number>;
   trips?: { id: number; name: string; starts_on: string; ends_on: string; left_paise: number }[];
   trips_left_paise?: number;
+  /** Monthly things still to pay this month (set aside first). */
+  monthly_left_paise?: number;
   /** How my logged days usually go (last 4 weeks): a typical day, and 8 in 10 days under this. */
   typical_day_paise?: number | null;
   busy_day_paise?: number | null;

@@ -369,6 +369,32 @@ class SpendingPlan(Base):
     updated_at: Mapped[datetime] = _updated()
 
 
+class MonthlyThing(Base):
+    """Something paid every month, like a phone recharge or Spotify. It's set aside from the month's
+    budget first, and a logged entry whose description has one of its `words` is that thing: it
+    never counts against a day's limit. `status`: "on"; "off" (kept, not counted); or "declined"
+    (Finlyt spotted it repeating and I said it isn't one, so it isn't asked about again)."""
+
+    __tablename__ = "monthly_things"
+    __table_args__ = (
+        CheckConstraint("amount_paise > 0", name="amount_positive"),
+        CheckConstraint(one_of("status", ("on", "off", "declined")), name="status"),
+        CheckConstraint("day IS NULL OR day BETWEEN 1 AND 31", name="day_range"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = _owner()
+    name: Mapped[str] = mapped_column(String(80))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    words: Mapped[list[str]] = mapped_column(ARRAY(String(40)), server_default="{}")
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"))
+    # The day of the month it's usually paid, if known.
+    day: Mapped[int | None] = mapped_column(SmallInteger)
+    status: Mapped[str] = mapped_column(String(10), server_default=text("'on'"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
 class Forecast(Base):
     """The week ahead, worked out by AI once a week (on the check-in day, or when first asked that
     week) and kept, so the free AI quota isn't spent on every visit: everyday spending from the plan

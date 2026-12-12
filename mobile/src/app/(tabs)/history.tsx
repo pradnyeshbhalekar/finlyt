@@ -7,6 +7,8 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   Copy,
+  Search,
+  X,
   EyeOff,
   Gift,
   HandCoins,
@@ -14,8 +16,8 @@ import {
   UserRound,
   type LucideIcon,
 } from "lucide-react-native";
-import { useState } from "react";
-import { ActivityIndicator, Pressable, SectionList, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, SectionList, TextInput, View } from "react-native";
 
 import { Coin } from "@/components/brand";
 import { CategoryBadge } from "@/components/category-icon";
@@ -24,8 +26,8 @@ import { DebtSheet, PaybackSheet, SetAsideSheet } from "@/components/history-she
 import { Button, Icon, Row, Txt } from "@/components/ui";
 import { dayHeading, isoDate, timeLabel } from "@/lib/dates";
 import { formatPaise } from "@/lib/money";
-import { useActivity, useDeleteExpense, useDuplicates, useMeta } from "@/lib/queries";
-import { useTheme } from "@/lib/theme";
+import { useActivity, useActivitySearch, useDeleteExpense, useDuplicates, useMeta } from "@/lib/queries";
+import { fonts, useTheme } from "@/lib/theme";
 import type { ActivityItem, Expense } from "@/lib/types";
 import { confirmDelete as askDelete } from "@/lib/ask-sheet";
 
@@ -79,7 +81,16 @@ export default function History() {
 
   const accounts = new Map((meta.data?.accounts ?? []).map((a) => [a.id, a]));
   const categories = new Map((meta.data?.categories ?? []).map((c) => [c.id, c]));
-  const items = feed.data?.pages.flatMap((p) => p.items) ?? [];
+  // Search: by amount, name, what it was, category, account or day ("food 120 dec").
+  const [query, setQuery] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setQ(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const found = useActivitySearch(q);
+  const searching = q.length > 0;
+  const items = searching ? (found.data?.items ?? []) : (feed.data?.pages.flatMap((p) => p.items) ?? []);
 
   function confirmDelete(expense: Expense) {
     askDelete("Delete this entry?", `${expense.description} · ${formatPaise(expense.my_share_paise)}`, () =>
@@ -157,14 +168,46 @@ export default function History() {
         keyExtractor={(item, i) => `${item.type}-${item.at}-${i}`}
         contentContainerClassName="px-2 pb-16"
         stickySectionHeadersEnabled
-        refreshing={feed.isRefetching && !feed.isFetchingNextPage}
-        onRefresh={() => void feed.refetch()}
+        refreshing={searching ? false : feed.isRefetching && !feed.isFetchingNextPage}
+        onRefresh={() => void (searching ? found.refetch() : feed.refetch())}
         onEndReachedThreshold={0.4}
         onEndReached={() => {
-          if (feed.hasNextPage && !feed.isFetchingNextPage) void feed.fetchNextPage();
+          if (!searching && feed.hasNextPage && !feed.isFetchingNextPage) void feed.fetchNextPage();
         }}
+        keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View className="px-3 pb-1">
+            <View className="mt-2 h-11 flex-row items-center gap-2 rounded-2xl bg-surface px-3">
+              <Icon icon={Search} size={17} tone="muted" />
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search: spotify, rahul, 120, 12 dec, food dec"
+                placeholderTextColor={colors.faint}
+                returnKeyType="search"
+                autoCorrect={false}
+                accessibilityLabel="Search history"
+                className="flex-1 py-0 text-base text-fg"
+                style={{ fontFamily: fonts.regular }}
+              />
+              {query ? (
+                <Pressable onPress={() => setQuery("")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear search">
+                  <Icon icon={X} size={17} tone="muted" />
+                </Pressable>
+              ) : null}
+            </View>
+            {searching && found.data ? (
+              <Txt tone="muted" className="mt-2 px-1 text-sm">
+                {found.data.items.length === 0
+                  ? "Nothing matches that."
+                  : `${found.data.items.length}${found.data.more ? "+" : ""} found${found.data.total_paise ? ` · ${formatPaise(found.data.total_paise)} spent` : ""}`}
+              </Txt>
+            ) : null}
+            {searching && found.error ? (
+              <Txt tone="danger" className="mt-2 text-sm">
+                {found.error.message}
+              </Txt>
+            ) : null}
             {dupeCount > 0 ? (
               <Pressable
                 onPress={() => router.push("/duplicates")}
@@ -203,10 +246,12 @@ export default function History() {
         )}
         renderItem={({ item }) => renderItem(item)}
         ListFooterComponent={
-          feed.isFetchingNextPage ? <ActivityIndicator className="mt-4" color={colors.muted} /> : undefined
+          !searching && feed.isFetchingNextPage ? <ActivityIndicator className="mt-4" color={colors.muted} /> : undefined
         }
         ListEmptyComponent={
-          feed.isLoading ? (
+          searching ? (
+            found.isFetching ? <ActivityIndicator className="mt-10" color={colors.muted} /> : undefined
+          ) : feed.isLoading ? (
             <ActivityIndicator className="mt-10" color={colors.muted} />
           ) : (
             <View className="mt-12 items-center px-8">
