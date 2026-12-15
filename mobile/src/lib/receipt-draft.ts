@@ -46,7 +46,8 @@ function upload(pages: string[]): Promise<Proposal> {
 export const receiptDraft = {
   /** Called when the screen opens: another person's receipt is never shown. */
   enter(userId: number | null) {
-    if (userId !== ownerId) receiptDraft.reset();
+    // The first visit after launch has no owner yet: the reading just started is this person's.
+    if (ownerId !== null && userId !== ownerId) receiptDraft.reset();
     ownerId = userId;
   },
   reset() {
@@ -95,6 +96,22 @@ export const receiptDraft = {
         error: "The scanner didn't open. It needs Google Play services; try again in a minute, or add it by hand.",
       };
     }
+  },
+  /**
+   * A picture shared into Finlyt from another app (usually a UPI app's payment screen): made
+   * smaller first, then read like a scanned page.
+   */
+  async readShared(uri: string) {
+    generation += 1;
+    const mine = generation;
+    set({ pages: [uri], reading: true, proposal: null, error: null });
+    let page = uri;
+    try {
+      if (DocScanner) page = await DocScanner.shrink(uri);
+    } catch (e) {
+      console.warn("[receipt] couldn't shrink the shared picture", e);
+    }
+    if (mine === generation) void receiptDraft.read([page]);
   },
   retry() {
     if (state.pages.length) void receiptDraft.read(state.pages);

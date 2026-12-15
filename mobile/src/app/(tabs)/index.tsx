@@ -73,7 +73,7 @@ const EXAMPLES = ["chai 40", "auto 120 cash", "groceries 850", "lunch 450 with R
 export default function Home() {
   const { colors } = useTheme();
   // From the "Log an expense" widget: finlyt:///?compose=type or ?compose=voice.
-  const { compose } = useLocalSearchParams<{ compose?: string }>();
+  const { compose, shared } = useLocalSearchParams<{ compose?: string; shared?: string }>();
   const prefs = usePrefs();
   const { pending, saved, notice, text, txn, tripAsks } = useLogDraft();
 
@@ -228,13 +228,27 @@ export default function Home() {
       logDraft.notice("Copy the bank SMS first: in Messages, press and hold it and tap Copy. Then tap + again.");
       return;
     }
-    logDraft.setText(copied.slice(0, 4000));
-    if (!looksLikeBankSms(copied)) {
+    await logBankText(copied);
+  }
+
+  /** A bank SMS goes in the box and is sent; anything else waits in the box to be checked. */
+  async function logBankText(words: string) {
+    logDraft.setText(words.slice(0, 4000));
+    if (!looksLikeBankSms(words)) {
       logDraft.notice("That doesn't look like a bank SMS, so it's in the box to check first. Tap the arrow if it's right.");
       return;
     }
     await send();
   }
+
+  // Text shared into Finlyt from another app (share.tsx put it in the box): treated like a paste.
+  useEffect(() => {
+    if (shared !== "text") return;
+    router.setParams({ shared: undefined });
+    const words = logDraft.get().text.trim();
+    if (words) void logBankText(words);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per share
+  }, [shared]);
 
   /** + → Scan a receipt: Google's scanner, then the receipt screen asks who owes you. */
   async function scanReceipt() {

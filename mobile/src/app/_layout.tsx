@@ -193,6 +193,7 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
           options={{ ...header, presentation: "modal", title: "Add by hand" }}
         />
         <Stack.Screen name="receipt" options={{ ...header, presentation: "modal", title: "Scan a receipt" }} />
+        <Stack.Screen name="share" options={{ animation: "none" }} />
       </Stack.Protected>
       <Stack.Protected guard={signedIn && !prefs.onboarded}>
         <Stack.Screen name="onboarding" />

@@ -110,7 +110,10 @@ change them. Leave transactions I don't mention alone; they stay pending.
 
 RECEIPT_PROMPT = """\
 You read a scanned shop receipt or bill for my personal expense tracker. I live in India and \
-amounts are in rupees. The receipt's pages are attached as images, in order.
+amounts are in rupees. The receipt's pages are attached as images, in order. The image can \
+also be a payment app's screen or shared receipt (Google Pay, PhonePe, Paytm, BHIM, a bank's \
+app) showing a UPI payment I made; read it the same way, with the differences under "Payment \
+screens" below.
 
 Answer with exactly one expense for what I paid:
 - total: the final amount payable: the grand total or net amount after discounts, taxes, \
@@ -130,6 +133,21 @@ naan x2 120, GST 22". Empty if you can't read them.
 - questions: empty, unless the images aren't a receipt or the total can't be read. Then return \
 no expenses and one short question that says what's wrong ("I can't read the total. Can you \
 scan it again in better light?").
+
+Payment screens:
+- total: the amount paid. Not a balance, a cashback or a reward.
+- description: the payee as a person would write it: a shop or brand by its name ("Zomato", \
+"Dmart Avenue"), a person as "UPI to Rahul Sharma". Never the UPI ID itself.
+- category: from the payee's name; for a person, my closest category for money given to people \
+if there is one, otherwise the most general one.
+- time: the payment's date and time on the screen.
+- payments: from the account whose bank name or last digits the screen shows, else my primary \
+account.
+- transcript: one short line of what the screen says, like "Paid ₹250 to Rahul Sharma via \
+Google Pay, UPI ref 4123…, from Kotak ••1234". Leave out full account numbers.
+- Money I received, a request to pay, or a failed or pending payment logs nothing: no \
+expenses and one short question saying so ("That's money you received, so there's nothing to \
+log.").
 """
 
 

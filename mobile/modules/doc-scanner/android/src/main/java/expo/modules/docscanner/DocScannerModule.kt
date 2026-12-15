@@ -74,6 +74,13 @@ class DocScannerModule : Module() {
         }
     }.runOnQueue(Queues.MAIN)
 
+    // A picture shared into Finlyt (a UPI app's payment screen): made a smaller JPEG like a
+    // scanned page, since screenshots can be several MB and the server takes at most 4.
+    AsyncFunction("shrink") { uri: String ->
+      val context = appContext.reactContext ?: throw IllegalStateException("Finlyt isn't ready yet")
+      shrink(context, Uri.parse(uri), "shared-${System.currentTimeMillis()}.jpg")
+    }
+
     OnActivityResult { _, payload ->
       if (payload.requestCode != REQUEST_SCAN) return@OnActivityResult
       val promise = pending ?: return@OnActivityResult

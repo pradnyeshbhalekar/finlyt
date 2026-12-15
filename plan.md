@@ -210,6 +210,14 @@ Messages the rules can't read go to Gemini, whose prompt now covers pasted SMS. 
 
 **Sheets and the keyboard.** A `Sheet` is a React Native Modal, which Android draws as its own edge-to-edge window that doesn't shrink for the keyboard, and React Native's and Reanimated's keyboard tracking only watch the main window, so text boxes in sheets sat under the keyboard (goal form, Add money, rename account, feedback, plan limits). `modules/ime-inset` is an invisible native view that reads its own window's IME insets; `Sheet` lifts its content by that height, timed with the keyboard's animation.
 
+## Share to Finlyt (2026-12-15, Finlyt 0.1.8)
+
+Automatic UPI pickup was looked at and dropped: Play Protect in India blocks apps installed from a browser if they ask for SMS, notification access or accessibility, and the user said no to screenshot pickup, clipboard watching and a permanent notification. This is the opt-in version: in GPay, PhonePe, Paytm or Messages, tap Share and pick Finlyt.
+- `expo-sharing` (its config plugin in app.json, `singleShareMimeTypes: image/*, text/plain`) adds a SEND intent filter and opens `finlyt://expo-sharing`; `app/+native-intent.tsx` sends that to `app/share.tsx` (behind sign-in) and leaves every other link alone.
+- **A picture** (a payment screen, a bill): `receiptDraft.readShared` makes it a smaller JPEG first (`DocScanner.shrink`, the scanner module's own resizer, because screenshots can pass the 4 MB limit), then the receipt screen reads it as usual. `RECEIPT_PROMPT` now covers payment screens: the amount paid, the payee ("Zomato", "UPI to Rahul Sharma", never the UPI ID), the time and the account shown; money received, requests and failed payments log nothing.
+- **Text** (a bank SMS): goes into Home's box and is sent like + → Paste a bank SMS (`logBankText`); other text waits in the box.
+- Not done: a payment to someone you owe is logged as an expense, not as paying them back (the receipt route empties settlements); sharing several pictures at once isn't offered.
+
 ## Gemini logging (phase 3)
 
 **Input:**
