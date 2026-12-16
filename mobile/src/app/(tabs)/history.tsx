@@ -182,7 +182,7 @@ export default function History() {
               <TextInput
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Search: spotify, rahul, 120, 12 dec, food dec"
+                placeholder="Search by name, amount or day"
                 placeholderTextColor={colors.faint}
                 returnKeyType="search"
                 autoCorrect={false}

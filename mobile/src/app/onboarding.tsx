@@ -1,23 +1,10 @@
-// First run after signing in, one thing at a time: how Finlyt works in three lines, a practice
-// box where you log one expense to see what happens (nothing is saved; the "check before saving"
-// choice sits under it, where it now means something), reminder times, importing from an AI chat,
-// your savings (what you have, your income, the share to save, what it's for; all optional),
-// and the weekly planning check-in (day and time). Each step has one main button at the bottom,
-// in reach of a thumb. Finishing starts the guided tour of the real app (lib/tour).
-import { router, useLocalSearchParams } from "expo-router";
-import {
-  ArrowUp,
-  CalendarClock,
-  ChartColumn,
-  Check,
-  ChevronLeft,
-  ClipboardPaste,
-  Copy,
-  MessageSquareText,
-  Sparkles,
-  type LucideIcon,
-} from "lucide-react-native";
-import { useQueryClient } from "@tanstack/react-query";
+// First run after signing in, kept short for someone who's never used Finlyt (a friend of the user
+// found the old six steps hard): what Finlyt does in three lines, a practice box where you log one
+// expense to see what happens (nothing is saved; the "check before saving" choice sits under it),
+// and reminder times. Then Home, and a short tour of it (lib/tour). Importing from an AI chat,
+// savings and the weekly check-in are left for later: they're in Plan and Settings.
+import { useLocalSearchParams } from "expo-router";
+import { ArrowUp, ChartColumn, Check, ChevronLeft, MessageSquareText, Sparkles, type LucideIcon } from "lucide-react-native";
 import { useState, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -25,30 +12,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Coin } from "@/components/brand";
 import { CategoryBadge } from "@/components/category-icon";
-import { CoinHero, PlanPreview, ReminderPreview } from "@/components/hero-art";
+import { CoinHero, ReminderPreview } from "@/components/hero-art";
 import { ReminderEditor } from "@/components/reminder-editor";
-import { formatClock, TimePickerSheet } from "@/components/time-picker";
-import { Button, Chip, Field, Icon, IconButton, Row, Screen, SwitchRow, Txt } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Button, Icon, IconButton, Screen, SwitchRow, Txt } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
-import { importGate } from "@/lib/import-gate";
-import {
-  DEFAULT_CHECK_IN,
-  DEFAULT_REMINDERS,
-  ensureNotificationPermission,
-  saveCheckIn,
-  saveReminderTimes,
-  WEEKDAYS,
-  type CheckIn,
-  type ReminderTime,
-} from "@/lib/notifications";
+import { DEFAULT_CHECK_IN, DEFAULT_REMINDERS, saveCheckIn, saveReminderTimes, type ReminderTime } from "@/lib/notifications";
 import { formatPaise } from "@/lib/money";
 import { practiceParse, type PracticeEntry } from "@/lib/practice";
 import { usePrefs } from "@/lib/prefs";
 import { BRAND, fonts, useTheme, WHITE } from "@/lib/theme";
 import { tour, TOUR_VERSION } from "@/lib/tour";
 
-type Step = "welcome" | "try" | "checkins" | "import" | "saving" | "plan";
+type Step = "welcome" | "try" | "checkins";
 
 /** Wraps a piece of a step so it slides in after the ones before it. */
 function In({ i, children }: { i: number; children: ReactNode }) {
@@ -68,30 +43,6 @@ function Lead({ children }: { children: ReactNode }) {
     <Txt tone="muted" className="mt-2.5 text-base" style={{ lineHeight: 24 }}>
       {children}
     </Txt>
-  );
-}
-
-const SAVING_FOR = ["An emergency fund", "A big purchase", "A trip", "Paying off a loan", "Just building it up"];
-
-/** A ₹ amount box for the savings step. */
-function MoneyBox({ value, onChange, label, placeholder }: { value: string; onChange: (v: string) => void; label: string; placeholder: string }) {
-  const { colors } = useTheme();
-  return (
-    <View className="mt-3 h-14 flex-row items-center rounded-2xl bg-surface px-4">
-      <Txt weight="semibold" className="text-xl">
-        ₹
-      </Txt>
-      <TextInput
-        value={value}
-        onChangeText={(v) => onChange(v.replace(/[^\d]/g, "").slice(0, 10))}
-        keyboardType="number-pad"
-        placeholder={placeholder}
-        placeholderTextColor={colors.faint}
-        accessibilityLabel={label}
-        className="ml-1 flex-1 py-0 text-xl text-fg"
-        style={{ fontFamily: fonts.semibold }}
-      />
-    </View>
   );
 }
 
@@ -258,24 +209,13 @@ export default function Onboarding() {
   const insets = useSafeAreaInsets();
   const prefs = usePrefs();
   const { user } = useAuth();
-  const queryClient = useQueryClient();
-  const steps: Step[] = ["welcome", "try", "checkins", "import", "saving", "plan"];
+  const steps: Step[] = ["welcome", "try", "checkins"];
   const { step: startAt } = useLocalSearchParams<{ step?: string }>();
   const [index, setIndex] = useState(() => Math.max(steps.indexOf(startAt as Step), 0));
   const [times, setTimes] = useState<ReminderTime[]>(DEFAULT_REMINDERS);
   const [review, setReview] = useState(prefs.reviewBeforeSave);
   const [practised, setPractised] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [checkIn, setCheckIn] = useState<CheckIn>(DEFAULT_CHECK_IN);
-  const [pickingCheckIn, setPickingCheckIn] = useState(false);
-  const [pickRound, setPickRound] = useState(0);
-  // The savings step: every answer is optional, and only what's filled in is saved.
-  const [savedSoFar, setSavedSoFar] = useState("");
-  const [takeHome, setTakeHome] = useState("");
-  const [percent, setPercent] = useState<number | null>(null);
-  const [savingFor, setSavingFor] = useState<string[]>([]);
-  const [savingForOwn, setSavingForOwn] = useState("");
-  const [savingError, setSavingError] = useState<string | null>(null);
   const step = steps[index];
   const firstName = user?.name?.split(" ")[0];
 
@@ -285,33 +225,12 @@ export default function Onboarding() {
     setBusy(true);
     try {
       await saveReminderTimes(times); // asks for notification permission
-      await saveCheckIn(checkIn); // its reminder, and the day for the server
+      await saveCheckIn(DEFAULT_CHECK_IN); // the weekly check-in's usual day; changed in Plan
     } finally {
       // Switches the app to Home; the tour below counts as seen, so Home doesn't start it again.
       prefs.update({ reviewBeforeSave: review, onboarded: true, tourVersion: TOUR_VERSION });
       // Then the tour of the real app, once Home is up; it goes on to the planning chat if they asked.
       setTimeout(() => tour.start({ from: "onboarding", thenPlan }), 700);
-    }
-  }
-
-  /** Saves the savings step's answers (the ones given), then moves on. */
-  async function saveSavings() {
-    const had = savedSoFar === "" ? null : parseInt(savedSoFar, 10) || 0;
-    const income = parseInt(takeHome, 10) || 0;
-    const plans = [...savingFor, savingForOwn.trim()].filter(Boolean);
-    setBusy(true);
-    setSavingError(null);
-    try {
-      if (income > 0) await api("/api/memory/income", { method: "PUT", body: { monthly_income_paise: income * 100 } });
-      if (percent) await api("/api/saving", { method: "PUT", body: { target_paise: null, percent } });
-      if (had !== null) await api("/api/savings/start", { method: "PUT", body: { amount_paise: had * 100 } });
-      if (plans.length) await api("/api/memory/notes", { method: "POST", body: { text: `I'm saving for: ${plans.join(", ")}`.slice(0, 300) } });
-      for (const key of ["memory", "saving", "savings", "plan"]) void queryClient.invalidateQueries({ queryKey: [key] });
-      next();
-    } catch (e) {
-      setSavingError((e as Error).message);
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -431,212 +350,12 @@ export default function Onboarding() {
       </>
     );
     actions = (
-      <Button
-        label="Turn on reminders"
-        loading={busy}
-        onPress={() => {
-          // Asked here, where the reason is on the screen; saying no still moves on.
-          setBusy(true);
-          void ensureNotificationPermission()
-            .catch(() => false)
-            .finally(() => {
-              setBusy(false);
-              next();
-            });
-        }}
-      />
-    );
-  } else if (step === "import") {
-    body = (
-      <>
-        <In i={0}>
-          <View className="mb-6 flex-row flex-wrap gap-2">
-            {["Claude", "ChatGPT", "Gemini"].map((name) => (
-              <View key={name} className="flex-row items-center gap-2 rounded-full bg-surface px-3.5 py-2">
-                <Icon icon={MessageSquareText} size={15} tone="accent" />
-                <Txt weight="medium" className="text-sm">
-                  {name}
-                </Txt>
-              </View>
-            ))}
-          </View>
-        </In>
-        <In i={1}>
-          <Title>Tracked spending with an AI?</Title>
-        </In>
-        <In i={2}>
-          <Lead>
-            If you&apos;ve been telling Claude, ChatGPT or Gemini what you spent, Finlyt can bring it all in: splits,
-            paybacks, and the budget or plan you made for this month. Your weekly check-ins get better with it.
-          </Lead>
-        </In>
-        <In i={3}>
-          <View className="mt-6">
-            <Steps
-              items={[
-                { icon: Copy, title: "Copy a prompt", text: "Finlyt writes it with your categories and accounts." },
-                {
-                  icon: MessageSquareText,
-                  title: "Paste it into that chat",
-                  text: "The same conversation where you tracked your spending.",
-                },
-                {
-                  icon: ClipboardPaste,
-                  title: "Paste the reply back",
-                  text: "Check the list, untick anything, and import. One tap undoes it.",
-                },
-              ]}
-            />
-          </View>
-        </In>
-        <In i={4}>
-          <Txt tone="muted" className="text-sm">
-            This is optional. Skip it if you haven&apos;t, and you can always import later from Settings.
-          </Txt>
-        </In>
-      </>
-    );
-    actions = (
-      <View className="gap-3">
-        <Button
-          label="Import from a chat"
-          onPress={() => {
-            next(); // coming back from the import lands on the next step
-            importGate.open();
-            // Let the navigator see the screen is reachable before going to it.
-            setTimeout(() => router.push({ pathname: "/import", params: { from: "onboarding" } }), 0);
-          }}
-        />
-        <Button label="Skip, I don't have one" variant="ghost" onPress={next} />
-      </View>
-    );
-  } else if (step === "saving") {
-    const income = parseInt(takeHome, 10) || 0;
-    const answered = savedSoFar !== "" || income > 0 || percent !== null || savingFor.length > 0 || savingForOwn.trim() !== "";
-    body = (
-      <>
-        <In i={0}>
-          <Title>Your savings</Title>
-        </In>
-        <In i={1}>
-          <Lead>
-            Finlyt keeps a count of what you&apos;ve saved and asks, once each month is over, what went to savings
-            from it. Answer what you like; you can change all of it later.
-          </Lead>
-        </In>
-        <In i={2}>
-          <Txt weight="semibold" className="mt-6">
-            How much have you saved so far?
-          </Txt>
-          <MoneyBox value={savedSoFar} onChange={setSavedSoFar} label="Money saved so far" placeholder="0 if you're starting now" />
-        </In>
-        <In i={3}>
-          <Txt weight="semibold" className="mt-6">
-            What do you take home a month?
-          </Txt>
-          <MoneyBox value={takeHome} onChange={setTakeHome} label="Monthly take-home income" placeholder="After tax" />
-        </In>
-        <In i={4}>
-          <Txt weight="semibold" className="mt-6">
-            How much of it should go to saving?
-          </Txt>
-          <View className="mt-3 flex-row flex-wrap">
-            {[10, 20, 30, 40, 50].map((pc) => (
-              <Chip
-                key={pc}
-                label={income > 0 ? `${pc}% · ${formatPaise(Math.floor((income * pc) / 100 / 100) * 10000)}` : `${pc}%`}
-                selected={percent === pc}
-                onPress={() => setPercent(percent === pc ? null : pc)}
-              />
-            ))}
-          </View>
-          {percent && !income ? (
-            <Txt tone="muted" className="text-sm">
-              Add your take-home above and Finlyt works out the amount.
-            </Txt>
-          ) : null}
-        </In>
-        <In i={5}>
-          <Txt weight="semibold" className="mt-5">
-            What are you saving for?
-          </Txt>
-          <View className="mt-3 flex-row flex-wrap">
-            {SAVING_FOR.map((what) => (
-              <Chip
-                key={what}
-                label={what}
-                selected={savingFor.includes(what)}
-                onPress={() => setSavingFor(savingFor.includes(what) ? savingFor.filter((w) => w !== what) : [...savingFor, what])}
-              />
-            ))}
-          </View>
-          <Field value={savingForOwn} onChangeText={setSavingForOwn} placeholder="Something else, in your words" maxLength={120} className="mt-1" />
-          {savingError ? (
-            <Txt tone="danger" className="mt-2 text-sm">
-              {savingError}
-            </Txt>
-          ) : null}
-        </In>
-      </>
-    );
-    actions = (
-      <View className="gap-3">
-        <Button label="Continue" onPress={() => void saveSavings()} loading={busy} disabled={!answered} />
-        <Button label="Skip for now" variant="ghost" onPress={next} disabled={busy} />
-      </View>
-    );
-  } else {
-    body = (
-      <>
-        <In i={0}>
-          <View className="mb-7 mt-2">
-            <PlanPreview />
-          </View>
-        </In>
-        <In i={1}>
-          <Title>Plan your week</Title>
-        </In>
-        <In i={2}>
-          <Lead>
-            Once a week Finlyt asks what&apos;s coming up, like a trip, a family dinner or a bill, and sets your
-            limits: one for usual days, and a few bigger days if your weeks have them. Whatever you don&apos;t
-            spend is kept aside for surprises.
-          </Lead>
-        </In>
-        <In i={3}>
-          <View className="-mx-3 mt-5">
-            <Row
-              onPress={() => {
-                setPickRound((r) => r + 1);
-                setPickingCheckIn(true);
-              }}
-              leading={
-                <View className="h-10 w-10 items-center justify-center rounded-full bg-accent-soft">
-                  <Icon icon={CalendarClock} size={19} tone="accent" />
-                </View>
-              }
-              title={`Every ${WEEKDAYS[checkIn.weekday]}`}
-              subtitle={`${formatClock(checkIn)} · tap to change. You can change it later in Plan.`}
-            />
-          </View>
-        </In>
-        <TimePickerSheet
-          key={pickRound}
-          visible={pickingCheckIn}
-          initial={checkIn}
-          initialWeekday={checkIn.weekday}
-          onClose={() => setPickingCheckIn(false)}
-          onDone={(time, weekday) => {
-            setCheckIn({ ...time, weekday });
-            setPickingCheckIn(false);
-          }}
-        />
-      </>
-    );
-    actions = (
-      <View className="gap-3">
-        <Button label="Plan with Finlyt" onPress={() => void finish(true)} loading={busy} />
-        <Button label="Maybe later" variant="ghost" onPress={() => void finish(false)} disabled={busy} />
+      <View className="gap-1">
+        {/* Saving the times asks for notification permission, here where the reason is on screen. */}
+        <Button label="Turn on reminders and start" loading={busy} onPress={() => void finish(false)} />
+        <Txt tone="faint" className="mt-2 text-center text-xs">
+          Import from an AI chat, savings and a weekly plan are in Plan and Settings, whenever you want them.
+        </Txt>
       </View>
     );
   }

@@ -42,11 +42,9 @@ async function copy(text: string) {
 
 const SUGGESTIONS = [
   "Where did my money go this month?",
-  "Am I saving enough?",
-  "What small habits cost me the most?",
-  "Remember my salary and monthly commitments",
+  "How much did I spend yesterday?",
   "Who owes me money?",
-  "Kal kitna kharcha hua?",
+  "Am I saving enough?",
 ];
 
 export default function Ask() {
@@ -218,8 +216,8 @@ export default function Ask() {
                 Ask about your money
               </Txt>
               <Txt tone="muted" className="mt-2 text-base leading-6">
-                Anything, any day. Finlyt looks it up in what you&apos;ve logged, shows a report for a month, and
-                remembers your income and monthly commitments.
+                Ask in your own words, in English or Hindi. Finlyt answers from what you&apos;ve logged. Tap one to
+                try:
               </Txt>
             </Animated.View>
             <View className="mt-6 gap-2">

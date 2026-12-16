@@ -11,20 +11,16 @@ import {
   BookOpen,
   BookmarkCheck,
   CalendarClock,
-  ChartColumn,
   Download,
   LayoutGrid,
   Landmark,
   LogOut,
   MessageSquareHeart,
-  Pencil,
-  PiggyBank,
   QrCode,
   Repeat,
   Share2,
   Sparkles,
   Tag,
-  Target,
   Users,
 } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -115,22 +111,61 @@ export default function Settings() {
         </View>
       </View>
 
+      <GroupLabel>Help</GroupLabel>
+      <Group>
+        <GroupItem
+          first
+          icon={BookOpen}
+          title="Show me around"
+          subtitle="A one-minute tour of the app"
+          onPress={() => {
+            // Back to Home first; the tour starts there.
+            router.dismissTo("/");
+            setTimeout(() => tour.start({ from: "settings" }), 450);
+          }}
+        />
+        <GroupItem
+          icon={Share2}
+          title="Share to Finlyt"
+          subtitle="Log a payment from GPay, PhonePe or an SMS"
+          onPress={() => router.push({ pathname: "/guide", params: { ids: "share" } })}
+        />
+        <GroupItem
+          icon={QrCode}
+          title="Scan & pay"
+          subtitle="Pay a shop's QR, and it's logged"
+          onPress={() => router.push({ pathname: "/guide", params: { ids: "pay" } })}
+        />
+        <GroupItem icon={Sparkles} title="Replay the welcome" onPress={() => prefs.update({ onboarded: false })} />
+        {/* Only once the server can email it (Brevo set up); until then there's no dead button. */}
+        {meta.data?.feedback ? (
+          <GroupItem
+            icon={MessageSquareHeart}
+            title="Send feedback"
+            subtitle="An idea, a problem, or something you like"
+            onPress={() => setFeedbackOpen(true)}
+          />
+        ) : null}
+      </Group>
+
+
       <GroupLabel>Appearance</GroupLabel>
       <Segmented options={THEMES} value={prefs.theme} onChange={(theme) => prefs.update({ theme })} />
+      <View className="mt-3">
+        <Group>
+          <GroupItem first icon={LayoutGrid} title="Home screen widgets" onPress={() => router.push("/widgets")} />
+        </Group>
+      </View>
 
       <GroupLabel>Your money</GroupLabel>
       <Group>
-        <GroupItem first icon={ChartColumn} title="This month's report" onPress={() => router.push("/report")} />
-        <GroupItem icon={PiggyBank} title="Saving plan" onPress={() => router.push("/saving")} />
-        <GroupItem icon={Coins} title="Money saved" subtitle="The total you have saved so far" onPress={() => router.push("/savings")} />
+        <GroupItem first icon={Coins} title="Money saved" subtitle="The total you have saved so far" onPress={() => router.push("/savings")} />
         <GroupItem
           icon={Banknote}
           title="Salary month"
           subtitle="Start each month on the day your salary comes in"
           onPress={() => router.push("/salary-month")}
         />
-        <GroupItem icon={Target} title="Savings goals" onPress={() => router.push("/goals")} />
-        <GroupItem icon={Repeat} title="Small habits" onPress={() => router.push("/habits")} />
         <GroupItem icon={BookmarkCheck} title="What Finlyt remembers" onPress={() => router.push("/memory")} />
         <GroupItem
           icon={Download}
@@ -189,7 +224,6 @@ export default function Settings() {
             })
           }
         />
-        <GroupItem icon={Pencil} title="Add an entry by hand" onPress={() => router.push("/expense/new")} />
       </Group>
 
       <GroupLabel>Reminders</GroupLabel>
@@ -216,44 +250,6 @@ export default function Settings() {
           {reminderNote}
         </Txt>
       ) : null}
-
-      <GroupLabel>More</GroupLabel>
-      <Group>
-        <GroupItem
-          first
-          icon={BookOpen}
-          title="How Finlyt works"
-          subtitle="A one-minute tour of the app"
-          onPress={() => {
-            // Back to Home first; the tour starts there.
-            router.dismissTo("/");
-            setTimeout(() => tour.start({ from: "settings" }), 450);
-          }}
-        />
-        <GroupItem
-          icon={Share2}
-          title="Share to Finlyt"
-          subtitle="Quick guide: log a payment from GPay, PhonePe or an SMS"
-          onPress={() => router.push({ pathname: "/guide", params: { ids: "share" } })}
-        />
-        <GroupItem
-          icon={QrCode}
-          title="Scan & pay"
-          subtitle="Quick guide: pay a shop's QR and it's logged"
-          onPress={() => router.push({ pathname: "/guide", params: { ids: "pay" } })}
-        />
-        <GroupItem icon={LayoutGrid} title="Home screen widgets" onPress={() => router.push("/widgets")} />
-        <GroupItem icon={Sparkles} title="Replay the welcome" onPress={() => prefs.update({ onboarded: false })} />
-        {/* Only once the server can email it (Brevo set up); until then there's no dead button. */}
-        {meta.data?.feedback ? (
-          <GroupItem
-            icon={MessageSquareHeart}
-            title="Send feedback"
-            subtitle="An idea, a problem, or something you like"
-            onPress={() => setFeedbackOpen(true)}
-          />
-        ) : null}
-      </Group>
 
       <View className="mt-8">
         <Group>

@@ -1,37 +1,40 @@
-// The Scan & pay guide: the pill on Home → Google's scanner → the Scan & pay sheet over Home
-// (amount, what for, app; components/pay-sheet.tsx) → the UPI PIN in the payment app → the "Paid"
-// sheet. Drawn at a real phone's size (components/phone.tsx) after those screens, with a made-up
+// The Scan & pay guide, as in 0.1.10: the Scan & pay tile on Home → the camera in a half-height
+// sheet → the amount, what for and which app in the same sheet (components/pay-sheet.tsx) → the UPI
+// PIN in the payment app → the "Paid" sheet. Drawn at a real phone's size (components/phone.tsx) after those screens, with a made-up
 // shop, amount and account; payment apps are named, never drawn with their logos. Redraw when
 // those screens change.
 import {
   ArrowUp,
   Check,
+  ChevronRight,
   CircleQuestionMark,
   Delete,
+  Ellipsis,
   History as HistoryIcon,
   House,
+  LayoutGrid,
   Mic,
   Pencil,
-  Plus,
+  Receipt,
   RefreshCw,
   ScanQrCode,
-  Share2,
   ShieldCheck,
   Target,
   Wallet,
-  X,
-  Zap,
   type LucideIcon,
 } from "lucide-react-native";
+import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import Svg, { Rect } from "react-native-svg";
 
 import { AskIcon } from "@/components/ask-icon";
 import { Coin, Wordmark } from "@/components/brand";
 import { CategoryBadge } from "@/components/category-icon";
+import { MonthLine, TodayHero } from "@/components/home-summary";
 import { STATUS_H, Tap } from "@/components/phone";
 import { Button, Icon, SectionLabel, Txt, type IconType } from "@/components/ui";
 import { BRAND, useTheme } from "@/lib/theme";
+import type { PlanStatus } from "@/lib/types";
 
 import { SHOP, SHOP_UPI } from "./share";
 import type { Guide } from "./types";
@@ -41,9 +44,17 @@ const PAID = "₹120";
 // ── Home ────────────────────────────────────────────────────────────────────
 
 const TODAY: [string, string, string, string][] = [
-  ["Chai", "Food", "9:10 am · Cash", "₹40"],
-  ["Auto to office", "Transport", "9:40 am · UPI", "₹110"],
-  ["Milk and bread", "Groceries", "8:05 am · UPI", "₹60"],
+  ["Chai", "Food", "9:10 am · Cash", "₹30"],
+  ["Milk and bread", "Groceries", "8:05 am · UPI", "₹40"],
+];
+
+/** Today's limit and what's left, for the top card (only the fields it reads). */
+const PLAN = { today_limit_paise: 65000, today_left_paise: 58000, today_is_big_day: false } as PlanStatus;
+
+const ADD: [IconType, string, string][] = [
+  [ScanQrCode, "Scan & pay", "Pay a UPI QR"],
+  [Receipt, "Scan a bill", "Read a receipt"],
+  [Ellipsis, "More", "SMS or a form"],
 ];
 
 const TABS: [string, IconType][] = [
@@ -53,17 +64,26 @@ const TABS: [string, IconType][] = [
   ["History", HistoryIcon],
 ];
 
-/** Finlyt's Home, today's spending, the Scan & pay pill above the box, and the tab bar. */
-function HomeScreen({ tap = true }: { tap?: boolean }) {
-  const { colors } = useTheme();
-  const pill = (
-    <View className="min-h-11 flex-row items-center gap-2 rounded-full bg-accent-soft px-4">
-      <Icon icon={ScanQrCode} size={18} tone="accent" />
-      <Txt weight="semibold" tone="accent" className="text-sm">
-        Scan & pay
+/** One of Home's three "Add an expense" buttons, as home-summary.tsx draws them. */
+function AddTile({ icon, label, hint }: { icon: IconType; label: string; hint: string }) {
+  return (
+    <View className="items-center rounded-3xl bg-surface px-2 pb-3.5 pt-4">
+      <View className="h-12 w-12 items-center justify-center rounded-full bg-accent-soft">
+        <Icon icon={icon} size={24} tone="accent" />
+      </View>
+      <Txt weight="semibold" className="mt-2.5 text-center text-sm">
+        {label}
+      </Txt>
+      <Txt tone="muted" className="mt-0.5 text-center text-xs" numberOfLines={1}>
+        {hint}
       </Txt>
     </View>
   );
+}
+
+/** Finlyt's Home: what's left today, the three ways to add, today's list, the month, the box. */
+function HomeScreen({ tap = true }: { tap?: boolean }) {
+  const { colors } = useTheme();
   return (
     <View className="flex-1 bg-bg">
       <View className="flex-row items-center justify-between pl-5 pr-4 pt-2">
@@ -74,58 +94,55 @@ function HomeScreen({ tap = true }: { tap?: boolean }) {
           </Txt>
         </View>
       </View>
-      <View className="flex-1 px-5">
-        <Txt tone="muted" className="mt-6 text-sm">
-          Spent today
-        </Txt>
-        <Txt weight="bold" className="mt-1 text-5xl" style={{ letterSpacing: -1.2 }}>
-          ₹210
-        </Txt>
-        <View className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface">
-          <View className="h-1.5 rounded-full" style={{ width: "42%", backgroundColor: colors.chart }} />
+      <View className="flex-1 overflow-hidden px-5">
+        <TodayHero spentPaise={7000} plan={PLAN} />
+        <SectionLabel className="mb-3 mt-7">Add an expense</SectionLabel>
+        <View className="flex-row gap-3">
+          {ADD.map(([icon, label, hint], i) => (
+            <View key={label} className="flex-1">
+              {tap && i === 0 ? (
+                <Tap radius={30} gap={6}>
+                  <AddTile icon={icon} label={label} hint={hint} />
+                </Tap>
+              ) : (
+                <AddTile icon={icon} label={label} hint={hint} />
+              )}
+            </View>
+          ))}
         </View>
-        <Txt tone="muted" className="mt-2 text-sm">
-          ₹290 left of today&apos;s ₹500
-        </Txt>
-        <View className="mt-5 flex-row gap-3">
-          {[
-            ["This month", "₹8,450"],
-            ["Owed to you", "₹600"],
-          ].map(([label, value]) => (
-            <View key={label} className="flex-1 rounded-3xl bg-surface px-4 py-3.5">
-              <Txt tone="muted" className="text-xs">
-                {label}
-              </Txt>
-              <Txt weight="semibold" className="mt-1 text-xl">
-                {value}
+        <View className="mt-8 flex-row items-center justify-between">
+          <SectionLabel>Today</SectionLabel>
+          <View className="flex-row items-center gap-0.5">
+            <Txt weight="medium" tone="accent" className="text-sm">
+              See all
+            </Txt>
+            <Icon icon={ChevronRight} size={16} tone="accent" />
+          </View>
+        </View>
+        <View className="mt-2">
+          {TODAY.map(([title, category, when, amount]) => (
+            <View key={title} className="min-h-14 flex-row items-center gap-3 py-2.5">
+              <CategoryBadge name={category} />
+              <View className="flex-1">
+                <Txt weight="medium" className="text-base" numberOfLines={1}>
+                  {title}
+                </Txt>
+                <Txt tone="muted" className="mt-0.5 text-sm" numberOfLines={1}>
+                  {when}
+                </Txt>
+              </View>
+              <Txt weight="semibold" className="text-base">
+                {amount}
               </Txt>
             </View>
           ))}
         </View>
-        <SectionLabel className="mb-1 mt-6">Today</SectionLabel>
-        {TODAY.map(([title, category, when, amount]) => (
-          <View key={title} className="min-h-14 flex-row items-center gap-3 py-2.5">
-            <CategoryBadge name={category} />
-            <View className="flex-1">
-              <Txt weight="medium" className="text-base" numberOfLines={1}>
-                {title}
-              </Txt>
-              <Txt tone="muted" className="mt-0.5 text-sm" numberOfLines={1}>
-                {when}
-              </Txt>
-            </View>
-            <Txt weight="semibold" className="text-base">
-              {amount}
-            </Txt>
-          </View>
-        ))}
-        <View className="flex-1" />
-        <View className="mb-2 self-start">{tap ? <Tap radius={30} hand="side">{pill}</Tap> : pill}</View>
-        <View className="mb-2 flex-row items-center rounded-[28px] bg-surface p-1.5">
-          <View className="h-11 w-11 items-center justify-center">
-            <Plus size={22} color={colors.muted} strokeWidth={1.75} />
-          </View>
-          <Txt tone="faint" className="flex-1 pl-1 text-base" numberOfLines={1}>
+        <SectionLabel className="mb-3 mt-8">This month</SectionLabel>
+        <MonthLine monthPaise={834000} monthLabel="December" budgetPaise={2000000} owedToMePaise={0} iOwePaise={0} />
+      </View>
+      <View className="px-4 pb-2 pt-2">
+        <View className="flex-row items-center rounded-[28px] bg-surface p-1.5">
+          <Txt tone="faint" className="flex-1 pl-3 text-base" numberOfLines={1}>
             Type what you spent, like “chai 40”
           </Txt>
           <View className="h-11 w-11 items-center justify-center">
@@ -152,7 +169,20 @@ function HomeScreen({ tap = true }: { tap?: boolean }) {
   );
 }
 
-// ── Google's scanner ────────────────────────────────────────────────────────
+/** A screen under a half-height sheet: Home, dimmed, and the sheet's contents at the bottom. */
+function OverHome({ children }: { children: ReactNode }) {
+  return (
+    <View className="flex-1">
+      <View style={StyleSheet.absoluteFill}>
+        <HomeScreen tap={false} />
+      </View>
+      <View style={[StyleSheet.absoluteFill, { top: -STATUS_H, backgroundColor: "rgba(0,0,0,0.5)" }]} />
+      <View className="absolute bottom-0 left-0 right-0">{children}</View>
+    </View>
+  );
+}
+
+// ── The camera ──────────────────────────────────────────────────────────────
 
 // A made-up QR code: the three corner squares of a real one around noise that encodes nothing.
 const QR_N = 25;
@@ -207,124 +237,83 @@ function FakeQr({ size }: { size: number }) {
   );
 }
 
-/** The four white corners of the viewfinder. */
-function Viewfinder({ size }: { size: number }) {
-  const arm = 34;
-  const line = {
-    position: "absolute" as const,
-    width: arm,
-    height: arm,
-    borderColor: "#FFFFFF",
-  };
-  return (
-    <View pointerEvents="none" style={{ position: "absolute", width: size, height: size }}>
-      <View
-        style={[
-          line,
-          {
-            top: 0,
-            left: 0,
-            borderTopWidth: 4,
-            borderLeftWidth: 4,
-            borderTopLeftRadius: 18,
-          },
-        ]}
-      />
-      <View
-        style={[
-          line,
-          {
-            top: 0,
-            right: 0,
-            borderTopWidth: 4,
-            borderRightWidth: 4,
-            borderTopRightRadius: 18,
-          },
-        ]}
-      />
-      <View
-        style={[
-          line,
-          {
-            bottom: 0,
-            left: 0,
-            borderBottomWidth: 4,
-            borderLeftWidth: 4,
-            borderBottomLeftRadius: 18,
-          },
-        ]}
-      />
-      <View
-        style={[
-          line,
-          {
-            bottom: 0,
-            right: 0,
-            borderBottomWidth: 4,
-            borderRightWidth: 4,
-            borderBottomRightRadius: 18,
-          },
-        ]}
-      />
-    </View>
-  );
-}
+/** The corners of the square to aim at, as the camera step draws them. */
+const CORNERS = [
+  { top: 18, left: 18, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 14 },
+  { top: 18, right: 18, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 14 },
+  { bottom: 18, left: 18, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 14 },
+  { bottom: 18, right: 18, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 14 },
+];
 
-/** Google's scanner over the camera, pointed at the QR stand on a shop's counter. */
-function ScannerScreen() {
+/** Scan & pay's camera in the sheet over Home, pointed at the QR stand on a shop's counter. */
+function CameraSheet() {
   return (
-    <View className="flex-1" style={{ backgroundColor: "#1B1814" }}>
-      {/* The shop behind: a wall, a shelf and the counter, out of focus. */}
-      <View style={[StyleSheet.absoluteFill, { top: -STATUS_H }]}>
-        <View style={{ height: "46%", backgroundColor: "#2C2620" }} />
-        <View style={{ height: 14, backgroundColor: "#3A3128" }} />
-        <View style={{ flex: 1, backgroundColor: "#4A3B2C" }} />
-      </View>
-      <View className="h-14 flex-row items-center justify-between px-4">
-        <X size={26} color="#FFFFFF" strokeWidth={2} />
-        <Zap size={22} color="#FFFFFF" strokeWidth={2} />
-      </View>
-      <View className="flex-1 items-center justify-center">
-        <View className="items-center justify-center" style={{ width: 270, height: 330 }}>
-          <View className="items-center rounded-3xl bg-white px-6 pb-5 pt-5">
-            <Txt weight="semibold" className="text-sm" style={{ color: "#0B1033" }}>
-              Scan and pay with any UPI app
-            </Txt>
-            <View className="mt-3">
-              <FakeQr size={176} />
+    <OverHome>
+      <View className="rounded-t-3xl bg-bg px-5 pb-8 pt-5">
+        <Txt weight="semibold" className="text-lg">
+          Scan the shop&apos;s UPI QR
+        </Txt>
+        <Txt tone="muted" className="mt-0.5 text-sm">
+          Fit the QR inside the square. Finlyt reads it and asks the amount.
+        </Txt>
+        <View className="mt-4 items-center">
+          <View
+            className="items-center justify-center overflow-hidden rounded-3xl"
+            style={{ width: 300, height: 300, backgroundColor: "#2C2620" }}
+          >
+            {/* The shop behind: a wall and the counter, out of focus. */}
+            <View style={[StyleSheet.absoluteFill, { top: "64%", backgroundColor: "#4A3B2C" }]} />
+            <View className="items-center rounded-2xl bg-white px-4 pb-3 pt-3">
+              <Txt weight="semibold" style={{ color: "#0B1033", fontSize: 10 }}>
+                Scan and pay with any UPI app
+              </Txt>
+              <View className="mt-2">
+                <FakeQr size={150} />
+              </View>
+              <Txt weight="semibold" className="mt-2 text-sm" style={{ color: "#0B1033" }}>
+                {SHOP}
+              </Txt>
             </View>
-            <Txt weight="semibold" className="mt-3 text-base" style={{ color: "#0B1033" }}>
-              {SHOP}
-            </Txt>
-            <Txt className="text-xs" style={{ color: "#626679" }}>
-              {SHOP_UPI}
-            </Txt>
+            {CORNERS.map((corner, i) => (
+              <View key={i} style={{ position: "absolute", width: 34, height: 34, borderColor: "#FFFFFF", ...corner }} />
+            ))}
           </View>
-          <Viewfinder size={300} />
+        </View>
+        <View className="mt-3 flex-row justify-center gap-6">
+          {["Use Google's scanner", "How it works"].map((label) => (
+            <Txt key={label} weight="medium" tone="muted" className="py-1 text-sm">
+              {label}
+            </Txt>
+          ))}
         </View>
       </View>
-      <View className="items-center pb-16">
-        <View className="rounded-full px-4 py-2" style={{ backgroundColor: "rgba(0,0,0,0.55)" }}>
-          <Txt className="text-sm" style={{ color: "#FFFFFF" }}>
-            Point your camera at a QR code
-          </Txt>
-        </View>
-      </View>
-    </View>
+    </OverHome>
   );
 }
 
 // ── Scan & pay: who, how much, what for, which app ──────────────────────────
 
 // Payment apps are named, never drawn: a letter on a colour stands in for each icon.
+// The row scrolls in the app; four fit, and the last is "Other app" (Android's own chooser).
 const APPS: [string, string, string][] = [
   ["G", "GPay", "#7A8CF0"],
   ["P", "PhonePe", "#9B7BD8"],
-  ["P", "Paytm", "#4FA3D9"],
   ["B", "Bank app", "#8A8F9E"],
 ];
 
-function AppTile({ letter, name, hue, chosen }: { letter: string; name: string; hue: string; chosen: boolean }) {
+function AppTile({
+  letter,
+  name,
+  hue,
+  chosen = false,
+  isDefault = false,
+}: {
+  letter?: string;
+  name: string;
+  hue?: string;
+  chosen?: boolean;
+  isDefault?: boolean;
+}) {
   const { colors } = useTheme();
   return (
     <View
@@ -332,11 +321,17 @@ function AppTile({ letter, name, hue, chosen }: { letter: string; name: string; 
       style={{ width: 76, backgroundColor: chosen ? colors.accentSoft : "transparent" }}
     >
       <View>
-        <View className="items-center justify-center" style={{ width: 44, height: 44, borderRadius: 13, backgroundColor: hue }}>
-          <Txt weight="semibold" className="text-lg" style={{ color: "#FFFFFF" }}>
-            {letter}
-          </Txt>
-        </View>
+        {letter ? (
+          <View className="items-center justify-center" style={{ width: 44, height: 44, borderRadius: 13, backgroundColor: hue }}>
+            <Txt weight="semibold" className="text-lg" style={{ color: "#FFFFFF" }}>
+              {letter}
+            </Txt>
+          </View>
+        ) : (
+          <View className="h-11 w-11 items-center justify-center rounded-2xl bg-surface">
+            <Icon icon={LayoutGrid} size={20} tone="muted" />
+          </View>
+        )}
         {chosen ? (
           <View
             className="absolute h-5 w-5 items-center justify-center rounded-full bg-brand"
@@ -346,9 +341,39 @@ function AppTile({ letter, name, hue, chosen }: { letter: string; name: string; 
           </View>
         ) : null}
       </View>
-      <Txt weight={chosen ? "semibold" : "regular"} tone={chosen ? "fg" : "muted"} className="mt-1 text-center text-xs" numberOfLines={1}>
+      <Txt
+        weight={chosen ? "semibold" : "regular"}
+        tone={chosen ? "fg" : "muted"}
+        className="mt-1 text-center text-xs"
+        numberOfLines={1}
+      >
         {name}
       </Txt>
+      {isDefault ? (
+        <Txt weight="medium" tone="accent" className="text-center" style={{ fontSize: 10 }}>
+          Default
+        </Txt>
+      ) : null}
+    </View>
+  );
+}
+
+/** Android's switch, on, in the app's colours (ui.tsx Toggle). */
+function SwitchOn() {
+  return (
+    <View className="h-8 w-10 justify-center">
+      <View className="h-3.5 w-9 rounded-full" style={{ backgroundColor: BRAND, opacity: 0.5 }} />
+      <View
+        className="absolute right-0 h-5 w-5 rounded-full"
+        style={{
+          backgroundColor: "#FFFFFF",
+          elevation: 3,
+          shadowColor: "#000",
+          shadowOpacity: 0.3,
+          shadowRadius: 2,
+          shadowOffset: { width: 0, height: 1 },
+        }}
+      />
     </View>
   );
 }
@@ -381,65 +406,66 @@ function NumberPad() {
 function AmountSheet() {
   const { colors } = useTheme();
   return (
-    <View className="flex-1">
-      <View style={StyleSheet.absoluteFill}>
-        <HomeScreen tap={false} />
-      </View>
-      <View style={[StyleSheet.absoluteFill, { top: -STATUS_H, backgroundColor: "rgba(0,0,0,0.5)" }]} />
-      <View className="absolute bottom-0 left-0 right-0">
-        <View className="rounded-t-3xl bg-bg px-5 pb-4 pt-5">
-          <View className="flex-row items-center gap-3">
-            <View className="h-11 w-11 items-center justify-center rounded-full bg-accent-soft">
-              <Txt weight="bold" tone="accent" className="text-lg">
-                G
-              </Txt>
-            </View>
-            <View className="flex-1">
-              <Txt tone="muted" className="text-xs">
-                Paying
-              </Txt>
-              <Txt weight="semibold" className="text-base" numberOfLines={1}>
-                {SHOP}
-              </Txt>
-              <Txt tone="faint" className="text-xs" numberOfLines={1}>
-                {SHOP_UPI}
-              </Txt>
-            </View>
-          </View>
-          <View className="mt-3 h-16 flex-row items-center justify-center rounded-2xl bg-surface">
-            <Txt weight="bold" style={{ fontSize: 28 }}>
-              ₹
-            </Txt>
-            <Txt weight="bold" className="ml-1" style={{ fontSize: 32, letterSpacing: -0.6 }}>
-              120
-            </Txt>
-            <View className="ml-0.5 h-8 w-0.5 rounded-full" style={{ backgroundColor: colors.accent }} />
-          </View>
-          <View className="mt-3 h-12 justify-center rounded-2xl bg-surface px-4">
-            <Txt className="text-base" style={{ color: colors.faint }} numberOfLines={1}>
-              What for? (optional) e.g. dinner, split with Rahul
+    <OverHome>
+      <View className="rounded-t-3xl bg-bg px-5 pb-4 pt-5">
+        <View className="flex-row items-center gap-3">
+          <View className="h-11 w-11 items-center justify-center rounded-full bg-accent-soft">
+            <Txt weight="bold" tone="accent" className="text-lg">
+              G
             </Txt>
           </View>
-          <View className="-mx-1 mt-2 flex-row">
-            {APPS.map(([letter, name, hue], i) => (
-              <AppTile key={name} letter={letter} name={name} hue={hue} chosen={i === 0} />
-            ))}
-          </View>
-          <View className="mt-3">
-            <Tap>
-              <Button label={`Pay ${PAID} with GPay`} onPress={() => {}} />
-            </Tap>
-          </View>
-          <View className="mt-2.5 flex-row items-center justify-center gap-1.5">
-            <Icon icon={ShieldCheck} size={13} tone="faint" />
-            <Txt tone="faint" className="text-xs">
-              Your UPI PIN is entered in GPay. Finlyt never sees it.
+          <View className="flex-1">
+            <Txt tone="muted" className="text-xs">
+              Paying
+            </Txt>
+            <Txt weight="semibold" className="text-base" numberOfLines={1}>
+              {SHOP}
+            </Txt>
+            <Txt tone="faint" className="text-xs" numberOfLines={1}>
+              {SHOP_UPI}
             </Txt>
           </View>
         </View>
-        <NumberPad />
+        <View className="mt-3 h-16 flex-row items-center justify-center rounded-2xl bg-surface">
+          <Txt weight="bold" style={{ fontSize: 28 }}>
+            ₹
+          </Txt>
+          <Txt weight="bold" className="ml-1" style={{ fontSize: 32, letterSpacing: -0.6 }}>
+            120
+          </Txt>
+          <View className="ml-0.5 h-8 w-0.5 rounded-full" style={{ backgroundColor: colors.accent }} />
+        </View>
+        <View className="mt-3 h-12 justify-center rounded-2xl bg-surface px-4">
+          <Txt className="text-base" style={{ color: colors.faint }} numberOfLines={1}>
+            What for? (optional) e.g. dinner, split with Rahul
+          </Txt>
+        </View>
+        <View className="-mx-1 mt-2 flex-row">
+          {APPS.map(([letter, name, hue], i) => (
+            <AppTile key={name} letter={letter} name={name} hue={hue} chosen={i === 0} isDefault={i === 0} />
+          ))}
+          <AppTile name="Other app" />
+        </View>
+        <View className="mt-1 flex-row items-center justify-between px-1">
+          <Txt tone="muted" className="flex-1 text-sm">
+            Always pay with GPay
+          </Txt>
+          <SwitchOn />
+        </View>
+        <View className="mt-3">
+          <Tap>
+            <Button label={`Pay ${PAID} with GPay`} onPress={() => {}} />
+          </Tap>
+        </View>
+        <View className="mt-2.5 flex-row items-center justify-center gap-1.5">
+          <Icon icon={ShieldCheck} size={13} tone="faint" />
+          <Txt tone="faint" className="text-xs">
+            Your UPI PIN is entered in GPay. Finlyt never sees it.
+          </Txt>
+        </View>
       </View>
-    </View>
+      <NumberPad />
+    </OverHome>
   );
 }
 
@@ -506,12 +532,8 @@ function PinScreen() {
 function PaidSheet() {
   const { colors } = useTheme();
   return (
-    <View className="flex-1">
-      <View style={StyleSheet.absoluteFill}>
-        <HomeScreen tap={false} />
-      </View>
-      <View style={[StyleSheet.absoluteFill, { top: -STATUS_H, backgroundColor: "rgba(0,0,0,0.5)" }]} />
-      <View className="absolute bottom-0 left-0 right-0 rounded-t-3xl bg-bg px-5 pb-8 pt-5">
+    <OverHome>
+      <View className="rounded-t-3xl bg-bg px-5 pb-8 pt-5">
         <View className="flex-row items-center gap-3">
           <Coin size={40} mood="happy" variant="bare" />
           <View className="flex-1">
@@ -576,7 +598,7 @@ function PaidSheet() {
           Don&apos;t log this payment
         </Txt>
       </View>
-    </View>
+    </OverHome>
   );
 }
 
@@ -590,20 +612,19 @@ export const payGuide: Guide = {
     {
       kind: "step",
       title: "Tap Scan & pay",
-      text: "Pay a shop's UPI QR from Finlyt and it's logged as you pay. The button is just above the box on Home, and in the + menu.",
+      text: "Pay a shop's UPI QR from Finlyt and it's logged as you pay. It's the first button under Add an expense on Home.",
       screen: <HomeScreen />,
     },
     {
       kind: "step",
-      title: "Point at the QR",
-      text: "Google's scanner opens. Point it at the shop's UPI QR code.",
-      screen: <ScannerScreen />,
-      dark: true,
+      title: "Fit the QR in the square",
+      text: "The camera opens over Home. Hold the shop's UPI QR inside the square and Finlyt reads it.",
+      screen: <CameraSheet />,
     },
     {
       kind: "step",
       title: "Amount, app, Pay",
-      text: "Type the amount (a QR with an amount fills it in), say what it's for if you like, pick the app to pay with, and tap Pay.",
+      text: "Type the amount, say what it's for if you like, pick the app and tap Pay. Switch on Always pay with to make it your default.",
       screen: <AmountSheet />,
     },
     {
@@ -627,9 +648,9 @@ export const payGuide: Guide = {
           RefreshCw,
           "Didn't go through? Try again, open the app without the amount and type it there, or pay with another app.",
         ),
+        tip(LayoutGrid, "Your app not in the row? Other app lets Android show every app that can pay."),
         tip(Wallet, "The first time with each app, Finlyt asks which account it pays from, and remembers it."),
-        tip(ScanQrCode, "Also a home-screen widget, and in the menu when you long-press Finlyt's icon."),
-        tip(Share2, "If nothing works, pay in the app as usual and share the payment screen to Finlyt."),
+        tip(ScanQrCode, "Left before saving? A blue Finish your payment card on Home takes you back to it."),
       ],
     },
   ],
