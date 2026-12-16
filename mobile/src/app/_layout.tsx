@@ -30,6 +30,10 @@ import { SplashTheme } from "../../modules/splash-theme";
 
 void SplashScreen.preventAutoHideAsync();
 
+// A screen opened by a link (a share, a widget, a notification) has Home under it, so going back
+// from it lands on Home instead of closing the app.
+export const unstable_settings = { anchor: "(tabs)" };
+
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({ Geist_400Regular, Geist_500Medium, Geist_600SemiBold, Geist_700Bold });
   const [queryClient] = useState(
@@ -142,7 +146,12 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
 
   // Text laid out before Inter loads keeps the fallback font's width on Android and gets clipped
   // ("Continu"), so nothing renders until the fonts are in. The splash covers the wait.
-  if (!fontsLoaded) return null;
+  //
+  // Nothing renders until sign-in and preferences are known either. A link that opens the app (a
+  // share, a widget, the app-icon shortcut) goes to a screen behind sign-in; if the stack were
+  // mounted while sign-in was still loading, that screen would count as locked and the link would
+  // be dropped for Home. The native splash stays up until then anyway.
+  if (!ready) return null;
 
   const header = {
     headerShown: true,
@@ -161,8 +170,7 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="duplicates" options={{ ...header, title: "Possible duplicates" }} />
         <Stack.Screen name="category" options={{ ...header, title: "Category" }} />
         <Stack.Screen name="widgets" options={{ ...header, title: "Home screen widgets" }} />
-        <Stack.Screen name="share-guide" options={{ ...header, title: "Share to Finlyt" }} />
-        <Stack.Screen name="pay-guide" options={{ ...header, title: "How Scan & pay works" }} />
+        <Stack.Screen name="guide" options={{ presentation: "fullScreenModal", animation: "slide_from_bottom" }} />
         <Stack.Screen name="goals" options={{ ...header, title: "Savings goals" }} />
         <Stack.Screen name="goal/[id]" options={{ ...header, title: "Goal" }} />
         <Stack.Screen name="habits" options={{ ...header, title: "Small habits" }} />

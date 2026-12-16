@@ -32,9 +32,20 @@ type State = {
   txn: BankTxnItem | null;
   /** Entries saved on a trip's days whose part isn't known: asked on Home until answered. */
   tripAsks: TripNote[];
+  /** Text shared into Finlyt from another app is in the box, for Home to send like a paste. */
+  shared: boolean;
 };
 
-let state: State = { text: "", note: null, pending: null, saved: null, notice: null, txn: null, tripAsks: [] };
+let state: State = {
+  text: "",
+  note: null,
+  pending: null,
+  saved: null,
+  notice: null,
+  txn: null,
+  tripAsks: [],
+  shared: false,
+};
 const listeners = new Set<() => void>();
 
 function set(next: Partial<State>) {
@@ -51,6 +62,16 @@ export const logDraft = {
   },
   notice(message: string | null) {
     set({ notice: message });
+  },
+  /** Text shared from another app (a bank SMS from Messages): Home sends it like a paste. */
+  share(text: string) {
+    set({ text: text.slice(0, 4000), shared: true, notice: null, pending: null });
+  },
+  /** Home has the shared text in hand: returns it once, then forgets it was shared. */
+  takeShared(): string | null {
+    if (!state.shared) return null;
+    set({ shared: false });
+    return state.text.trim() || null;
   },
   selectTxn(txn: BankTxnItem | null) {
     set({ txn, notice: null });

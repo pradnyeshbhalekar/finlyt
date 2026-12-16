@@ -2,6 +2,7 @@
 // entry, the check-in chat, Review) opens on top of these from the root stack, without the bar.
 import { Tabs } from "expo-router/js-tabs";
 
+import { PaySheet } from "@/components/pay-sheet";
 import { TabBar } from "@/components/tab-bar";
 import { HeaderAvatar, TabLogo } from "@/components/tab-header";
 import { fonts, useTheme } from "@/lib/theme";
@@ -9,6 +10,7 @@ import { fonts, useTheme } from "@/lib/theme";
 export default function TabsLayout() {
   const { colors } = useTheme();
   return (
+    <>
     <Tabs
       tabBar={(props) => <TabBar {...props} />}
       screenOptions={{
@@ -30,5 +32,8 @@ export default function TabsLayout() {
       <Tabs.Screen name="plan" options={{ title: "Plan" }} />
       <Tabs.Screen name="history" options={{ title: "History" }} />
     </Tabs>
+    {/* Scan & pay, once the payment app hands back: half a page over whatever is showing. */}
+    <PaySheet />
+    </>
   );
 }

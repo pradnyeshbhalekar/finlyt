@@ -2,6 +2,10 @@
 // payment screen, a photo of a bill) is read like a scanned receipt and opens the receipt screen;
 // text (a bank SMS shared from Messages) goes in Home's box and is sent like a paste. Nothing is
 // saved without a check. +native-intent.tsx sends the share here.
+//
+// Home is always under this screen: the root layout waits for sign-in before it opens a link,
+// and its anchor puts Home first. So this goes back to that Home (dismissTo) instead of
+// replacing itself with a second one.
 import { router } from "expo-router";
 import { clearSharedPayloads, getResolvedSharedPayloadsAsync, type ResolvedSharePayload } from "expo-sharing";
 import { useEffect } from "react";
@@ -41,11 +45,11 @@ export default function Share() {
         void receiptDraft.readShared(image.contentUri);
         router.replace("/receipt");
       } else if (text) {
-        logDraft.setText(text);
-        router.replace({ pathname: "/", params: { shared: "text" } });
+        logDraft.share(text);
+        router.dismissTo("/");
       } else {
         logDraft.notice("Finlyt can read a payment screen, a bill or a bank SMS. That share had none of them.");
-        router.replace("/");
+        router.dismissTo("/");
       }
     })();
     return () => {

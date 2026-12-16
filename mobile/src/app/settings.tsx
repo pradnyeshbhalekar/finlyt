@@ -234,13 +234,13 @@ export default function Settings() {
           icon={Share2}
           title="Share to Finlyt"
           subtitle="Quick guide: log a payment from GPay, PhonePe or an SMS"
-          onPress={() => router.push("/share-guide")}
+          onPress={() => router.push({ pathname: "/guide", params: { ids: "share" } })}
         />
         <GroupItem
           icon={QrCode}
           title="Scan & pay"
           subtitle="Quick guide: pay a shop's QR and it's logged"
-          onPress={() => router.push("/pay-guide")}
+          onPress={() => router.push({ pathname: "/guide", params: { ids: "pay" } })}
         />
         <GroupItem icon={LayoutGrid} title="Home screen widgets" onPress={() => router.push("/widgets")} />
         <GroupItem icon={Sparkles} title="Replay the welcome" onPress={() => prefs.update({ onboarded: false })} />

@@ -4,9 +4,10 @@
 // words into entries that are saved straight away or shown for a quick check, per Settings.
 // Examples above the box can be tapped to try them. Before anything has ever been logged, a card
 // explains the three ways to log. People who already use Finlyt see the tour once after an
-// update that changes it (prefs.tourVersion).
+// update that changes it (prefs.tourVersion), and quick guides they haven't seen open once as
+// cards (components/guides, prefs.guidesSeen).
 import * as Clipboard from "expo-clipboard";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { ChevronRight, CircleAlert, RefreshCw, ScanQrCode, Undo2 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Pressable, RefreshControl, ScrollView, View } from "react-native";
@@ -18,6 +19,7 @@ import { Coin, HeaderLogo, type Mood } from "@/components/brand";
 import { Composer } from "@/components/composer";
 import { ExpenseRow } from "@/components/expense-row";
 import { FirstSteps } from "@/components/first-steps";
+import { unseenGuideIds } from "@/components/guides";
 import { KeyboardAware } from "@/components/keyboard";
 import { CheckInNudge, SummaryTiles, TodayHero } from "@/components/home-summary";
 import { ProposalCard } from "@/components/proposal-card";
@@ -63,7 +65,7 @@ import {
   useStats,
 } from "@/lib/queries";
 import { useSplashPlaying } from "@/lib/splash-store";
-import { tour, TOUR_VERSION } from "@/lib/tour";
+import { tour, TOUR_VERSION, useTour } from "@/lib/tour";
 import { refreshWidgets, scheduleWidgetRefresh } from "@/widgets/refresh";
 import { useTheme, WHITE } from "@/lib/theme";
 import type { Expense, Proposal } from "@/lib/types";
@@ -76,9 +78,9 @@ export default function Home() {
   const { colors } = useTheme();
   // From the "Log an expense" widget: finlyt:///?compose=type or ?compose=voice. From the Scan &
   // pay widget and the app-icon shortcut: finlyt:///?pay=scan.
-  const { compose, shared, pay } = useLocalSearchParams<{ compose?: string; shared?: string; pay?: string }>();
+  const { compose, pay } = useLocalSearchParams<{ compose?: string; pay?: string }>();
   const prefs = usePrefs();
-  const { pending, saved, notice, text, txn, tripAsks } = useLogDraft();
+  const { pending, saved, notice, text, txn, tripAsks, shared } = useLogDraft();
 
   const now = new Date();
   const today = isoDate(now);
@@ -164,7 +166,7 @@ export default function Home() {
     scanning.current = true;
     try {
       if (await payDraft.restore(user?.id ?? null)) {
-        router.push("/pay");
+        payDraft.show();
         return;
       }
       const result = await payDraft.scan();
@@ -180,7 +182,7 @@ export default function Home() {
   useEffect(() => {
     payDraft.warm();
     void payDraft.restore(user?.id ?? null).then((open) => {
-      if (open && !scanning.current) router.push("/pay");
+      if (open && !scanning.current) payDraft.show();
     });
   }, [user?.id]);
 
@@ -285,9 +287,8 @@ export default function Home() {
 
   // Text shared into Finlyt from another app (share.tsx put it in the box): treated like a paste.
   useEffect(() => {
-    if (shared !== "text") return;
-    router.setParams({ shared: undefined });
-    const words = logDraft.get().text.trim();
+    if (!shared) return;
+    const words = logDraft.takeShared();
     if (words) void logBankText(words);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per share
   }, [shared]);
@@ -364,6 +365,22 @@ export default function Home() {
     }, 1200);
     return () => clearTimeout(timer);
   }, [prefs.loaded, prefs.tourVersion, splashPlaying]);
+
+  // Quick guides not seen yet (a new feature, also one an update brought) open once as cards,
+  // after the welcome and the tour, and only with Home in front (not under the plan chat the tour
+  // can lead to). The deck marks them seen when it closes.
+  const touring = useTour().active;
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!prefs.loaded || splashPlaying || !focused || touring || prefs.tourVersion < TOUR_VERSION) return;
+    if (!unseenGuideIds(prefs.guidesSeen).length) return;
+    const timer = setTimeout(() => {
+      const ids = unseenGuideIds(prefsRef.current.guidesSeen);
+      if (tour.get().active || !ids.length) return;
+      router.push({ pathname: "/guide", params: { ids: ids.join(","), from: "launch" } });
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [prefs.loaded, prefs.guidesSeen, prefs.tourVersion, splashPlaying, focused, touring]);
   const toLog = txns.data?.items ?? [];
 
   return (

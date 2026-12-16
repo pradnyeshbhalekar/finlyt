@@ -43,9 +43,14 @@ type State = Kept & {
   apps: UpiApp[] | null;
   /** Why the payment app couldn't be opened, shown on whichever step is in front. */
   notice: string | null;
-  /** The flight is logged or left out and the screen is closing: it's cleared once it has gone,
-   *  so the screen doesn't go blank on its way out. */
+  /** The flight is logged or left out and the sheet is closing: it's cleared once it has gone,
+   *  so the sheet doesn't go blank on its way out. */
   settled: boolean;
+  /** The half-height sheet over Home is up (components/pay-sheet): how the payment went, and
+   *  the entry to save. Closing it keeps the payment; Home's button brings it back. */
+  open: boolean;
+  /** The note typed in the sheet, kept if the sheet is put away before saving. */
+  note: string;
 };
 
 let state: State = {
@@ -57,6 +62,8 @@ let state: State = {
   apps: null,
   notice: null,
   settled: false,
+  open: false,
+  note: "",
 };
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -189,13 +196,13 @@ export const payDraft = {
       saidBy: "app",
       ref: null,
     };
-    set({ flight, qr, amountPaise, lastApp: app.id, notice: null, settled: false });
+    set({ flight, qr, amountPaise, lastApp: app.id, notice: null, settled: false, note: "" });
     await keep();
     try {
       const reply = await UpiPay.pay(payLink(qr, amountPaise, asScanned), app.id);
       // Only if this is still the payment being waited on (not one answered by hand meanwhile).
       if (state.flight?.startedAt === flight.startedAt && state.flight.outcome === "waiting") {
-        set({ flight: { ...flight, ...readReply(reply) } });
+        set({ flight: { ...flight, ...readReply(reply) }, open: true });
         void keep();
       }
     } catch (e) {
@@ -215,8 +222,22 @@ export const payDraft = {
   /** You said how it went, because the app didn't (or you know better). */
   answer(outcome: "success" | "failed" | "unknown") {
     if (!state.flight) return;
-    set({ flight: { ...state.flight, outcome, saidBy: "you" } });
+    set({ flight: { ...state.flight, outcome, saidBy: "you" }, open: true });
     void keep();
+  },
+
+  /** Bring the sheet up for the payment in hand (Home's "Finish your payment", or after a launch). */
+  show() {
+    if (heldFlight(state)) set({ open: true });
+  },
+
+  /** Put the sheet away; the payment stays until it's logged or left out. */
+  hide() {
+    set({ open: false });
+  },
+
+  setNote(note: string) {
+    set({ note });
   },
 
   /** The amount was typed in the payment app, not passed by Finlyt: you've said what it was. */
@@ -229,7 +250,7 @@ export const payDraft = {
   /** Back to the amount and the apps, for the same QR. */
   again() {
     if (!state.flight) return;
-    set({ qr: state.flight.qr, amountPaise: state.flight.amountPaise, flight: null, notice: null });
+    set({ qr: state.flight.qr, amountPaise: state.flight.amountPaise, flight: null, notice: null, open: false });
     void keep();
   },
 
@@ -239,8 +260,8 @@ export const payDraft = {
     void keep();
   },
 
-  /** Logged, or left out on purpose: nothing is asked about it again. The screen keeps showing
-   *  it until it has closed (done). */
+  /** Logged, or left out on purpose: nothing is asked about it again. The sheet keeps showing
+   *  it while it closes, then calls done(). */
   settle() {
     set({ settled: true });
     void keep();
@@ -248,7 +269,7 @@ export const payDraft = {
 
   /** Clears everything about the payment in hand. */
   done() {
-    set({ flight: null, qr: null, amountPaise: null, notice: null, settled: false });
+    set({ flight: null, qr: null, amountPaise: null, notice: null, settled: false, open: false, note: "" });
     void keep();
   },
 

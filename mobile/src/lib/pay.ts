@@ -145,6 +145,17 @@ export function payLink(qr: UpiQr, amountPaise: number, asScanned = false): stri
   return `${head}?${kept.join("&")}`;
 }
 
+/** Digits and one dot, two decimals at most: what an amount box should hold. */
+export function tidyAmount(typed: string): string {
+  const [whole, ...rest] = typed.replace(/[^\d.]/g, "").split(".");
+  return rest.length ? `${whole}.${rest.join("").slice(0, 2)}` : whole;
+}
+
+/** 12050 → "120.5", for putting an amount back in its box. */
+export function rupeesText(paise: number | null): string {
+  return paise == null ? "" : String(paise / 100);
+}
+
 const EMPTY = new Set(["", "null", "undefined", "na", "n/a", "none"]);
 
 /**

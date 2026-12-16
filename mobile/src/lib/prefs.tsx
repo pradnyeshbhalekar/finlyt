@@ -1,4 +1,5 @@
-// On-device preferences: theme, whether Gemini's entries need a review, onboarding, habit alerts.
+// On-device preferences: theme, whether Gemini's entries need a review, onboarding, habit alerts,
+// and which quick guides have been shown.
 import * as SecureStore from "expo-secure-store";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
@@ -16,11 +17,20 @@ export type Prefs = {
   /** After saving, a line about a small habit: only past my own limit, also when one is
    *  spotted, or never (lib/habits pickAlert). */
   habitAlerts: HabitAlertLevel;
+  /** Quick guides already shown at launch (components/guides ids); one not in here opens once. */
+  guidesSeen: string[];
 };
 
 export type HabitAlertLevel = "limit" | "spotted" | "off";
 
-const DEFAULTS: Prefs = { theme: "auto", reviewBeforeSave: true, onboarded: false, tourVersion: 0, habitAlerts: "limit" };
+const DEFAULTS: Prefs = {
+  theme: "auto",
+  reviewBeforeSave: true,
+  onboarded: false,
+  tourVersion: 0,
+  habitAlerts: "limit",
+  guidesSeen: [],
+};
 
 type PrefsState = Prefs & { loaded: boolean; update: (change: Partial<Prefs>) => void };
 

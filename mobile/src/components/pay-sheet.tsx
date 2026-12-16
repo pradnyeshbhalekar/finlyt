@@ -1,0 +1,586 @@
+// Scan & pay, after paying: a sheet over Home instead of a full page (the user asked for half a
+// page). It comes up when the payment app hands back (lib/pay-draft sets `open`) and holds one of:
+//   did it go?  the app didn't say how it went (many don't), so Finlyt asks
+//   failed      it didn't go through: try again, another app, or without the amount filled in
+//   how much?   the amount was typed in the payment app, so Finlyt asks what was paid
+//   paid        the entry Finlyt will log, the account it left, an optional note, Save
+// Putting it away keeps the payment: Home's button reads "Finish your ₹X payment" until it's
+// logged or left out. Mounted once, by the tabs layout.
+import { router } from "expo-router";
+import { CircleAlert, CircleQuestionMark, CircleX, HandCoins, Pencil, Wallet } from "lucide-react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
+
+import { useAuth } from "@/lib/auth";
+import { confirmDelete } from "@/lib/ask-sheet";
+import { whenLabel } from "@/lib/dates";
+import { entryCount, hasIssues, isUndoable, proposalToCommit, savedMessage } from "@/lib/log";
+import { logDraft } from "@/lib/log-draft";
+import { formatPaise, parseRupees } from "@/lib/money";
+import { MAX_PAISE, payeeLabel, payNote, rupeesText, tidyAmount } from "@/lib/pay";
+import { payDraft, usePayDraft, type Flight } from "@/lib/pay-draft";
+import { usePrefs } from "@/lib/prefs";
+import { useCommitLog, useMeta, useProposeUpi } from "@/lib/queries";
+import { fonts, useTheme } from "@/lib/theme";
+import type { Proposal } from "@/lib/types";
+
+import { Coin } from "./brand";
+import { CategoryBadge } from "./category-icon";
+import { Button, Chip, Icon, Sheet, Txt, type IconType } from "./ui";
+
+export function PaySheet() {
+  const { flight, open, settled } = usePayDraft();
+  const visible = open && !settled && flight !== null && flight.outcome !== "waiting";
+
+  // Logged or left out: forgotten once the sheet has faded (so it doesn't go blank on its way out).
+  useEffect(() => {
+    if (!settled) return;
+    const timer = setTimeout(() => payDraft.done(), 400);
+    return () => clearTimeout(timer);
+  }, [settled]);
+
+  let body: ReactNode = null;
+  if (flight?.outcome === "success") {
+    body = flight.asScanned ? <HowMuch flight={flight} /> : <Paid key={flight.startedAt} flight={flight} />;
+  } else if (flight?.outcome === "failed") {
+    body = <Failed flight={flight} />;
+  } else if (flight && flight.outcome !== "waiting") {
+    body = <DidItGo flight={flight} />;
+  }
+
+  return (
+    <Sheet visible={visible} onClose={payDraft.hide}>
+      {body}
+    </Sheet>
+  );
+}
+
+/** An icon and a title on one line, with a line under it: the top of each step. */
+function Top({ icon, tone = "accent", title, children }: { icon: IconType; tone?: "accent" | "danger"; title: string; children?: ReactNode }) {
+  return (
+    <View className="flex-row gap-3">
+      <View className={`h-11 w-11 items-center justify-center rounded-full ${tone === "accent" ? "bg-accent-soft" : "bg-surface"}`}>
+        <Icon icon={icon} size={22} tone={tone} />
+      </View>
+      <View className="flex-1">
+        <Txt weight="semibold" className="text-lg leading-6">
+          {title}
+        </Txt>
+        {children ? (
+          <Txt tone="muted" className="mt-1 text-sm leading-5">
+            {children}
+          </Txt>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function Link({ label, onPress, tone = "accent" }: { label: string; onPress: () => void; tone?: "accent" | "muted" }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={8} accessibilityRole="button" className="mt-3 self-center py-1">
+      <Txt weight="medium" tone={tone} className="text-sm">
+        {label}
+      </Txt>
+    </Pressable>
+  );
+}
+
+// ── The app didn't say how it went ──────────────────────────────────────────
+
+function DidItGo({ flight }: { flight: Flight }) {
+  const app = flight.app.name;
+  const payee = payeeLabel(flight.qr);
+  return (
+    <View>
+      <Top
+        icon={CircleQuestionMark}
+        title={flight.asScanned ? `Did your payment reach ${payee}?` : `Did ${formatPaise(flight.amountPaise)} reach ${payee}?`}
+      >
+        {flight.outcome === "pending"
+          ? `${app} says it's still going through. Check ${app} before you answer.`
+          : `${app} didn't tell Finlyt how it went. Check ${app} if you're not sure.`}
+      </Top>
+      <Button label="Yes, it's paid" onPress={() => payDraft.answer("success")} className="mt-5" />
+      <Button label="No, it didn't go through" variant="secondary" onPress={() => payDraft.answer("failed")} className="mt-2" />
+    </View>
+  );
+}
+
+// ── It didn't go through ────────────────────────────────────────────────────
+
+function Failed({ flight }: { flight: Flight }) {
+  const { user } = useAuth();
+  const { apps } = usePayDraft();
+  const app = apps?.find((a) => a.id === flight.app.id) ?? { ...flight.app, icon: null };
+  // Finlyt filled the amount in. Some apps refuse that; the QR as scanned may still work.
+  const canDropAmount = flight.qr.amountPaise == null && !flight.asScanned;
+
+  // Back on the pay page, which shows "Waiting for …" while the app is open.
+  function retry(asScanned: boolean) {
+    void payDraft.pay(user?.id ?? null, flight.qr, flight.amountPaise, app, asScanned);
+    router.push("/pay");
+  }
+
+  function another() {
+    payDraft.again();
+    router.push("/pay");
+  }
+
+  return (
+    <View>
+      <Top icon={CircleX} tone="danger" title="That payment didn't go through">
+        {flight.saidBy === "app" ? `${app.name} said it failed, so nothing is logged.` : "Nothing is logged."}
+        {canDropAmount ? ` If ${app.name} refused straight away, try it without the amount and type ${formatPaise(flight.amountPaise)} there.` : ""}
+      </Top>
+      <Button label={`Try again with ${app.name}`} onPress={() => retry(flight.asScanned)} className="mt-5" />
+      {canDropAmount ? (
+        <Button label={`Open ${app.name} without the amount`} variant="secondary" onPress={() => retry(true)} className="mt-2" />
+      ) : null}
+      <Button label="Pay with another app" variant="secondary" onPress={another} className="mt-2" />
+      <Link label="It did go through" tone="muted" onPress={() => payDraft.answer("success")} />
+    </View>
+  );
+}
+
+// ── How much was typed in the payment app ───────────────────────────────────
+
+function HowMuch({ flight }: { flight: Flight }) {
+  const { colors } = useTheme();
+  const [typed, setTyped] = useState(() => rupeesText(flight.amountPaise));
+  const amountPaise = parseRupees(typed.replace(/\.$/, ""));
+  const ok = amountPaise != null && amountPaise <= MAX_PAISE;
+  return (
+    <View>
+      <Top icon={CircleQuestionMark} title="How much did you pay?">
+        You typed it in {flight.app.name}, so Finlyt checks before logging it.
+      </Top>
+      <View className="mt-4 h-16 flex-row items-center justify-center rounded-2xl bg-surface">
+        <Txt weight="bold" tone={amountPaise != null ? "fg" : "faint"} style={{ fontSize: 28 }}>
+          ₹
+        </Txt>
+        <TextInput
+          value={typed}
+          onChangeText={(v) => setTyped(tidyAmount(v))}
+          keyboardType="decimal-pad"
+          placeholder="0"
+          placeholderTextColor={colors.faint}
+          maxLength={10}
+          autoFocus
+          selectionColor={colors.accent}
+          className="ml-1 text-fg"
+          style={{ fontFamily: fonts.bold, fontSize: 32, minWidth: 30, padding: 0 }}
+        />
+      </View>
+      <Button
+        label="That's what I paid"
+        onPress={() => ok && amountPaise != null && payDraft.confirmAmount(amountPaise)}
+        disabled={!ok}
+        className="mt-4"
+      />
+    </View>
+  );
+}
+
+// ── Paid: the entry to save ─────────────────────────────────────────────────
+
+/** The payment left the account you say it did, whatever the reading was made with. */
+function settleOn(p: Proposal, accountId: number | null, categoryId: number | null): Proposal {
+  let out = p;
+  if (accountId != null) {
+    out = {
+      ...out,
+      expenses: out.expenses.map((e) => ({ ...e, payments: e.payments.map((x) => ({ ...x, account_id: accountId })) })),
+      repayments: out.repayments?.map((r) => (r.treat ? r : { ...r, account_id: accountId })),
+    };
+  }
+  if (categoryId != null && out.expenses.length === 1) {
+    out = { ...out, expenses: [{ ...out.expenses[0], category_id: categoryId }] };
+  }
+  return out;
+}
+
+/** More than this sheet can show or fix (someone unnamed owes part, a payback from a note): the
+ *  full check screen takes it. */
+function needsFullCheck(p: Proposal): boolean {
+  return (
+    p.expenses.length + (p.repayments?.length ?? 0) === 0 ||
+    entryCount(p) !== p.expenses.length + (p.repayments?.length ?? 0) ||
+    p.expenses.some((e) => e.dues.some((d) => !d.person_name.trim()))
+  );
+}
+
+type Answer = { proposal: Proposal } | { error: string };
+
+function Paid({ flight }: { flight: Flight }) {
+  const { colors } = useTheme();
+  const prefs = usePrefs();
+  const { accounts: remembered, note } = usePayDraft();
+  const meta = useMeta();
+  const read = useProposeUpi();
+  const commit = useCommitLog();
+
+  const app = flight.app.name;
+  const payee = payeeLabel(flight.qr);
+  const all = meta.data?.accounts ?? [];
+  const banks = all.filter((a) => a.kind === "bank");
+  // UPI pays from a bank account. (Without one set up, any account can be picked.)
+  const choices = banks.length ? banks : all;
+  // Asked once per payment app, then remembered; with one bank account there's nothing to ask.
+  const account = choices.find((a) => a.id === remembered[flight.app.id]) ?? (choices.length === 1 ? choices[0] : null);
+  const usual = all.find((a) => a.is_primary) ?? all[0] ?? null;
+  const categories = new Map((meta.data?.categories ?? []).map((c) => [c.id, c]));
+
+  const [changing, setChanging] = useState(false);
+  const [reading, setReading] = useState<{ proposal: Proposal; note: string } | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [categoryId, setCategoryId] = useState<number | null>(null);
+  // A note was just read: the entry changed, so it's shown before it's saved.
+  const [fresh, setFresh] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const turn = useRef(0);
+
+  /** Ask the server what to log for this payment, with or without a note. Nothing is saved. */
+  function ask(words: string): Promise<Answer> {
+    const from = account ?? usual;
+    if (!from) return Promise.resolve({ error: "Add an account in Settings first." });
+    return read
+      .mutateAsync({
+        amount_paise: flight.amountPaise,
+        payee_vpa: flight.qr.vpa,
+        payee_name: flight.qr.name,
+        merchant_code: flight.qr.merchantCode,
+        account_id: from.id,
+        note: words || undefined,
+        paid_at: flight.startedAt,
+      })
+      .then(
+        (proposal): Answer => ({ proposal }),
+        (e: Error): Answer => ({ error: e.message }),
+      );
+  }
+
+  /** Show an answer, unless a newer one was asked for meanwhile. */
+  function show(mine: number, words: string, answer: Answer): Proposal | null {
+    if (mine !== turn.current) return null;
+    if ("error" in answer) {
+      setReadError(answer.error);
+      return null;
+    }
+    setReadError(null);
+    setReading({ proposal: answer.proposal, note: words });
+    setCategoryId(null);
+    return answer.proposal;
+  }
+
+  async function readPayment(words: string): Promise<Proposal | null> {
+    turn.current += 1;
+    const mine = turn.current;
+    return show(mine, words, await ask(words));
+  }
+
+  // As soon as the accounts are known, work out the entry so it's there to look at. A note kept
+  // from before the sheet was put away is read with it.
+  const ready = usual !== null;
+  useEffect(() => {
+    if (!ready) return;
+    turn.current += 1;
+    const mine = turn.current;
+    const words = payDraft.get().note.trim();
+    void ask(words).then((answer) => {
+      show(mine, words, answer);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per payment
+  }, [ready]);
+
+  const words = note.trim();
+  const shown = reading ? settleOn(reading.proposal, account?.id ?? null, categoryId) : null;
+  const expense = shown?.expenses.length === 1 ? shown.expenses[0] : null;
+  const askCategory = Boolean(reading?.proposal.ask_category && expense);
+  const issues = shown ? [...shown.expenses.flatMap((e) => e.issues), ...(shown.repayments ?? []).flatMap((r) => r.issues)] : [];
+  const full = shown ? needsFullCheck(shown) : false;
+
+  function noteLine(text: string): string {
+    return payNote({ payee, vpa: flight.qr.vpa, app, ref: flight.ref }, text);
+  }
+
+  function openFullCheck(proposal: Proposal, text: string) {
+    logDraft.hold({ proposal, input: noteLine(text) });
+    payDraft.settle();
+    router.push("/log/review");
+  }
+
+  async function readNote() {
+    if (!reading || reading.note === words) return;
+    setFresh(false);
+    const proposal = await readPayment(words);
+    if (proposal && words) setFresh(true);
+  }
+
+  async function save() {
+    setError(null);
+    if (!account) {
+      setError(`Pick the account ${app} pays from.`);
+      return;
+    }
+    let current = reading;
+    let picked = categoryId;
+    if (!current || current.note !== words) {
+      Keyboard.dismiss();
+      setFresh(false);
+      const proposal = await readPayment(words);
+      if (!proposal) return;
+      current = { proposal, note: words };
+      picked = null;
+      // What a note changed is shown first, unless you've turned the check off and nothing's odd.
+      if (words && (prefs.reviewBeforeSave || hasIssues(proposal))) {
+        setFresh(true);
+        return;
+      }
+    }
+    const proposal = settleOn(current.proposal, account.id, picked);
+    if (needsFullCheck(proposal)) {
+      openFullCheck(proposal, current.note);
+      return;
+    }
+    const body = proposalToCommit(proposal, noteLine(current.note));
+    try {
+      const result = await commit.mutateAsync(body);
+      payDraft.settle();
+      logDraft.saved({
+        message: savedMessage(body),
+        expenseIds: result.expense_ids,
+        input: "",
+        questions: proposal.questions,
+        undoable: isUndoable(body),
+        habits: result.habits,
+        trip: result.trip,
+      });
+      // Home is where the "Saved" toast and Undo are.
+      router.dismissTo("/");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  function leaveOut() {
+    confirmDelete(
+      "Leave this payment out?",
+      `${formatPaise(flight.amountPaise)} to ${payee} won't be logged in Finlyt.`,
+      () => payDraft.settle(),
+      "Leave it out",
+    );
+  }
+
+  const busy = read.isPending || commit.isPending;
+
+  return (
+    <View>
+      {/* What happened, in one row. */}
+      <View className="flex-row items-center gap-3">
+        <Coin size={40} mood="happy" variant="bare" />
+        <View className="flex-1">
+          <Txt weight="bold" className="text-xl" style={{ letterSpacing: -0.4 }}>
+            Paid {formatPaise(flight.amountPaise)}
+          </Txt>
+          <Txt tone="muted" className="text-sm" numberOfLines={1}>
+            to {payee} · {app}
+          </Txt>
+        </View>
+      </View>
+
+      {/* Everything else scrolls if a note made the entry long; the button stays put. */}
+      <ScrollView style={{ maxHeight: 340 }} className="mt-4" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <View className="rounded-3xl bg-surface p-4">
+          <Txt weight="semibold" tone="muted" className="text-xs uppercase" style={{ letterSpacing: 0.6 }}>
+            {fresh ? "Your note, read. Look right?" : "Finlyt will log"}
+          </Txt>
+
+          {!shown && !readError ? (
+            <View className="mt-3 flex-row items-center gap-3">
+              <ActivityIndicator color={colors.muted} />
+              <Txt tone="muted" className="text-sm">
+                Working out the entry…
+              </Txt>
+            </View>
+          ) : null}
+
+          {readError ? (
+            <View className="mt-3 flex-row gap-2">
+              <Icon icon={CircleAlert} size={16} tone="muted" />
+              <Txt tone="warn" className="flex-1 text-sm leading-5">
+                {reading ? `Your note wasn't read: ${readError}` : `${readError} Your payment is kept here until it's logged.`}
+              </Txt>
+            </View>
+          ) : null}
+
+          {shown?.expenses.map((e, i) => {
+            const category = e.category_id != null ? categories.get(e.category_id)?.name : undefined;
+            const owed = e.dues.filter((d) => d.person_name.trim());
+            return (
+              <View key={i} className="mt-3 flex-row gap-3">
+                <CategoryBadge name={category} size={36} />
+                <View className="flex-1">
+                  <View className="flex-row items-baseline gap-2">
+                    <Txt weight="medium" className="flex-1 text-base" numberOfLines={2}>
+                      {e.description}
+                    </Txt>
+                    <Txt weight="semibold" className="text-base">
+                      {formatPaise(e.total_paise)}
+                    </Txt>
+                  </View>
+                  <Txt tone="muted" className="mt-0.5 text-sm">
+                    {[whenLabel(e.occurred_at), askCategory && categoryId == null ? null : category].filter(Boolean).join(" · ")}
+                  </Txt>
+                  {owed.map((d) => (
+                    <Txt key={d.person_name} tone="accent" weight="medium" className="mt-0.5 text-sm">
+                      {d.person_name} owes you {formatPaise(d.amount_paise)}
+                    </Txt>
+                  ))}
+                </View>
+              </View>
+            );
+          })}
+
+          {(shown?.repayments ?? []).map((r, i) => (
+            <View key={`r${i}`} className="mt-3 flex-row gap-3">
+              <View className="h-9 w-9 items-center justify-center rounded-full bg-bg">
+                <Icon icon={HandCoins} size={17} tone="muted" />
+              </View>
+              <View className="flex-1">
+                <View className="flex-row items-baseline gap-2">
+                  <Txt weight="medium" className="flex-1 text-base" numberOfLines={2}>
+                    Paying {r.person_name} back
+                  </Txt>
+                  <Txt weight="semibold" className="text-base">
+                    {formatPaise(r.amount_paise)}
+                  </Txt>
+                </View>
+                <Txt tone="muted" className="mt-0.5 text-sm">
+                  Not counted as spending.
+                </Txt>
+              </View>
+            </View>
+          ))}
+
+          {[...issues, ...(shown?.questions ?? [])].map((line, i) => (
+            <View key={`i${i}`} className="mt-2 flex-row gap-2">
+              <Icon icon={CircleAlert} size={15} tone="muted" />
+              <Txt tone="warn" className="flex-1 text-sm leading-5">
+                {line}
+              </Txt>
+            </View>
+          ))}
+          {full && shown ? (
+            <Txt tone="muted" className="mt-2 text-sm leading-5">
+              There&apos;s more here than fits. Check the details to finish it.
+            </Txt>
+          ) : null}
+
+          {shown ? (
+            <Pressable
+              onPress={() => openFullCheck(shown, reading?.note ?? "")}
+              accessibilityRole="button"
+              hitSlop={8}
+              className="mt-2 flex-row items-center gap-1.5 self-start py-1"
+            >
+              <Icon icon={Pencil} size={14} tone="accent" />
+              <Txt weight="medium" tone="accent" className="text-sm">
+                Edit details
+              </Txt>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {/* The account: one line once known, chips the first time with an app. */}
+        {account && !changing ? (
+          <View className="mt-3 flex-row items-center gap-2.5 px-1">
+            <Icon icon={Wallet} size={17} tone="muted" />
+            <Txt className="flex-1 text-sm">
+              Paid from <Txt weight="semibold" className="text-sm">{account.name}</Txt>
+            </Txt>
+            {choices.length > 1 ? (
+              <Pressable onPress={() => setChanging(true)} hitSlop={10} accessibilityRole="button" className="py-1">
+                <Txt weight="medium" tone="accent" className="text-sm">
+                  Change
+                </Txt>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : choices.length ? (
+          <View className="mt-4">
+            <Txt weight="semibold" className="mb-2 text-sm">
+              Which account does {app} pay from? <Txt tone="faint" className="text-sm">Finlyt remembers it.</Txt>
+            </Txt>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {choices.map((a) => (
+                <Chip
+                  key={a.id}
+                  label={a.name}
+                  selected={a.id === account?.id}
+                  onPress={() => {
+                    payDraft.rememberAccount(flight.app.id, a.id);
+                    setChanging(false);
+                    setError(null);
+                  }}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
+
+        {/* Nothing said what it was for: one row of categories to tap. */}
+        {askCategory ? (
+          <View className="mt-3">
+            <Txt weight="semibold" className="mb-2 text-sm">
+              What was it for?{" "}
+              <Txt tone="faint" className="text-sm">
+                Else {categories.get(expense?.category_id ?? -1)?.name ?? "Other"}.
+              </Txt>
+            </Txt>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {(meta.data?.categories ?? [])
+                .filter((c) => !c.hidden)
+                .map((c) => (
+                  <Chip key={c.id} label={c.name} selected={categoryId === c.id} onPress={() => setCategoryId(categoryId === c.id ? null : c.id)} />
+                ))}
+            </ScrollView>
+          </View>
+        ) : null}
+      </ScrollView>
+
+      <TextInput
+        value={note}
+        onChangeText={(v) => {
+          payDraft.setNote(v);
+          setError(null);
+        }}
+        onSubmitEditing={() => void readNote()}
+        placeholder="Add a note: dinner, split with Rahul"
+        placeholderTextColor={colors.faint}
+        returnKeyType="done"
+        maxLength={500}
+        className="mt-3 h-12 rounded-2xl bg-surface px-4 text-base text-fg"
+        style={{ fontFamily: fonts.regular }}
+      />
+
+      {error ? (
+        <Txt tone="danger" className="mt-2 text-sm">
+          {error}
+        </Txt>
+      ) : null}
+      {readError && !reading ? (
+        <Button label="Try again" onPress={() => void readPayment(words)} loading={read.isPending} className="mt-3" />
+      ) : (
+        <Button
+          label={full ? "Check the details" : `Save ${formatPaise(flight.amountPaise)}`}
+          onPress={() => void save()}
+          loading={busy}
+          disabled={!reading && !readError}
+          className="mt-3"
+        />
+      )}
+      <Link label="Don't log this payment" tone="muted" onPress={leaveOut} />
+    </View>
+  );
+}
