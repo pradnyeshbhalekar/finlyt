@@ -33,7 +33,13 @@ export type Flight = {
   ref: string | null;
 };
 
-type Kept = { lastApp: string | null; accounts: Record<string, number>; flight: Flight | null };
+type Kept = {
+  lastApp: string | null;
+  /** The payment app picked as the default: chosen for every payment until it's changed. */
+  defaultApp: string | null;
+  accounts: Record<string, number>;
+  flight: Flight | null;
+};
 
 type State = Kept & {
   /** Scanned and waiting for an amount and a payment app. */
@@ -58,6 +64,7 @@ type State = Kept & {
 
 let state: State = {
   lastApp: null,
+  defaultApp: null,
   accounts: {},
   flight: null,
   qr: null,
@@ -81,7 +88,7 @@ function keep(): Promise<void> {
   // A failed payment isn't worth asking about after a restart: only what's still open is kept.
   const open = state.flight && !state.settled && state.flight.outcome !== "failed";
   const flight = open ? state.flight : null;
-  const kept: Kept = { lastApp: state.lastApp, accounts: state.accounts, flight };
+  const kept: Kept = { lastApp: state.lastApp, defaultApp: state.defaultApp, accounts: state.accounts, flight };
   return SecureStore.setItemAsync(KEY, JSON.stringify(kept)).catch((e) => console.warn("[pay] couldn't keep the payment", e));
 }
 
@@ -95,6 +102,7 @@ function load(): Promise<void> {
       const cutOff = kept.flight?.outcome === "waiting" ? { ...kept.flight, outcome: "unknown" as const } : kept.flight;
       set({
         lastApp: kept.lastApp ?? null,
+        defaultApp: kept.defaultApp ?? null,
         accounts: kept.accounts ?? {},
         // A flight made in this session is newer than what storage has.
         flight: state.flight ?? cutOff ?? null,
@@ -104,12 +112,22 @@ function load(): Promise<void> {
   return loading;
 }
 
-// The ones most people have come first; the rest (bank apps and others) by name.
+// The default first, then the one used last, then the ones most people have; the rest (bank apps
+// and others) by name.
 const USUAL = ["com.google.android.apps.nbu.paisa.user", "com.phonepe.app", "net.one97.paytm", "in.org.npci.upiapp"];
 
-function ordered(apps: UpiApp[], lastApp: string | null): UpiApp[] {
-  const rank = (app: UpiApp) => (app.id === lastApp ? -1 : USUAL.includes(app.id) ? USUAL.indexOf(app.id) : USUAL.length);
+function ordered(apps: UpiApp[], defaultApp: string | null, lastApp: string | null): UpiApp[] {
+  const rank = (app: UpiApp) =>
+    app.id === defaultApp ? -2 : app.id === lastApp ? -1 : USUAL.includes(app.id) ? USUAL.indexOf(app.id) : USUAL.length;
   return [...apps].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+/** "Other app": Android's own chooser, for a UPI app Finlyt's list doesn't show. */
+export const OTHER_APP: UpiApp = { id: "", name: "Other app", icon: null };
+
+/** The app chosen before you pick one: the default, else the one used last, else the only one. */
+export function preselected(apps: UpiApp[], defaultApp: string | null, lastApp: string | null): UpiApp | null {
+  return apps.find((a) => a.id === defaultApp) ?? apps.find((a) => a.id === lastApp) ?? (apps.length === 1 ? apps[0] : null);
 }
 
 export const NEEDS_UPDATE = "Scan & pay needs the newest Finlyt. Update the app, then try again.";
@@ -130,7 +148,7 @@ export const payDraft = {
     if (!UpiPay) return;
     await load();
     try {
-      set({ apps: ordered(await UpiPay.apps(), state.lastApp) });
+      set({ apps: ordered(await UpiPay.apps(), state.defaultApp, state.lastApp) });
     } catch (e) {
       console.warn("[pay] couldn't list payment apps", e);
       if (state.apps === null) set({ apps: [] });
@@ -204,14 +222,15 @@ export const payDraft = {
       userId,
       qr,
       amountPaise,
-      app: { id: app.id, name: app.name },
+      // Through Android's chooser Finlyt doesn't learn which app it was.
+      app: { id: app.id, name: app.id ? app.name : "the payment app" },
       startedAt: new Date().toISOString(),
       asScanned,
       outcome: "waiting",
       saidBy: "app",
       ref: null,
     };
-    set({ flight, qr, amountPaise, lastApp: app.id, notice: null, settled: false, open: true });
+    set({ flight, qr, amountPaise, lastApp: app.id || state.lastApp, notice: null, settled: false, open: true });
     await keep();
     try {
       const reply = await UpiPay.pay(payLink(qr, amountPaise, asScanned), app.id);
@@ -306,6 +325,12 @@ export const payDraft = {
   again() {
     if (!state.flight) return;
     set({ qr: state.flight.qr, amountPaise: state.flight.amountPaise, flight: null, notice: null, open: true });
+    void keep();
+  },
+
+  /** The payment app picked for every payment (null: none, the one used last is picked). */
+  setDefaultApp(appId: string | null) {
+    set({ defaultApp: appId });
     void keep();
   },
 

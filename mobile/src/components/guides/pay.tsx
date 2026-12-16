@@ -4,7 +4,6 @@
 // shop, amount and account; payment apps are named, never drawn with their logos. Redraw when
 // those screens change.
 import {
-  ArrowLeft,
   ArrowUp,
   Check,
   CircleQuestionMark,

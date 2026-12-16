@@ -1,8 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <!-- Android 11+ hides other apps unless asked for: the payment apps that open upi:// links. -->
+  <!-- Android 11+ hides other apps unless asked for: the payment apps that open upi:// links.
+       Both forms, since some bank apps' link filters are BROWSABLE-only. -->
   <queries>
     <intent>
       <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="upi" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <category android:name="android.intent.category.BROWSABLE" />
       <data android:scheme="upi" />
     </intent>
   </queries>

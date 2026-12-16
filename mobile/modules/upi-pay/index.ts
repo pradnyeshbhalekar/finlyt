@@ -28,7 +28,8 @@ type UpiPayModule = {
   /** Opens the scanner. Resolves with the QR's text, or null if it was closed. */
   scan(): Promise<string | null>;
   apps(): Promise<UpiApp[]>;
-  /** Opens `uri` (upi://pay?…) in the app `appId`; resolves when the person is back in Finlyt. */
+  /** Opens `uri` (upi://pay?…) in the app `appId` ("" for Android's own "Pay with" chooser);
+   *  resolves when the person is back in Finlyt. */
   pay(uri: string, appId: string): Promise<UpiReply>;
 };
 

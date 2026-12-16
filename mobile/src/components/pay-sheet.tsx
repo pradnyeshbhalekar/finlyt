@@ -16,6 +16,7 @@ import { router } from "expo-router";
 import {
   Check,
   CircleAlert,
+  LayoutGrid,
   CircleQuestionMark,
   CircleX,
   HandCoins,
@@ -34,7 +35,7 @@ import { entryCount, hasIssues, isUndoable, proposalToCommit, savedMessage } fro
 import { logDraft } from "@/lib/log-draft";
 import { formatPaise, parseRupees } from "@/lib/money";
 import { MAX_PAISE, payeeLabel, payNote, rupeesText, tidyAmount, type UpiQr } from "@/lib/pay";
-import { payDraft, usePayDraft, type Flight } from "@/lib/pay-draft";
+import { OTHER_APP, payDraft, preselected, usePayDraft, type Flight } from "@/lib/pay-draft";
 import { usePrefs } from "@/lib/prefs";
 import { useCommitLog, useMeta, useProposeUpi } from "@/lib/queries";
 import { fonts, useTheme, WHITE } from "@/lib/theme";
@@ -43,7 +44,7 @@ import type { Proposal } from "@/lib/types";
 import type { UpiApp } from "../../modules/upi-pay";
 import { Coin } from "./brand";
 import { CategoryBadge } from "./category-icon";
-import { Button, Chip, Icon, Sheet, Txt, type IconType } from "./ui";
+import { Button, Chip, Icon, Sheet, Toggle, Txt, type IconType } from "./ui";
 
 // The in-app camera, only in builds that have it (0.1.10 on). Loaded only then: importing
 // expo-camera on a phone without its native side would crash the app.
@@ -84,6 +85,11 @@ export function PaySheet() {
       {body}
     </Sheet>
   );
+}
+
+/** "the payment app" → "The payment app", for the start of a sentence. */
+function cap(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** An icon and a title on one line, with a line under it: the top of each step. */
@@ -215,7 +221,7 @@ function Scan() {
 
 // ── How much, what for, and with which app ──────────────────────────────────
 
-function AppTile({ app, selected, onPress }: { app: UpiApp; selected: boolean; onPress: () => void }) {
+function AppTile({ app, selected, isDefault, onPress }: { app: UpiApp; selected: boolean; isDefault: boolean; onPress: () => void }) {
   const { colors } = useTheme();
   return (
     <Pressable
@@ -231,7 +237,7 @@ function AppTile({ app, selected, onPress }: { app: UpiApp; selected: boolean; o
           <Image source={{ uri: app.icon }} style={{ width: 44, height: 44, borderRadius: 13 }} contentFit="cover" />
         ) : (
           <View className="h-11 w-11 items-center justify-center rounded-2xl bg-surface">
-            <Icon icon={Wallet} size={20} tone="muted" />
+            <Icon icon={app.id === OTHER_APP.id ? LayoutGrid : Wallet} size={20} tone="muted" />
           </View>
         )}
         {selected ? (
@@ -246,6 +252,11 @@ function AppTile({ app, selected, onPress }: { app: UpiApp; selected: boolean; o
       <Txt weight={selected ? "semibold" : "regular"} tone={selected ? "fg" : "muted"} className="mt-1 text-center text-xs" numberOfLines={1}>
         {app.name}
       </Txt>
+      {isDefault ? (
+        <Txt weight="medium" tone="accent" className="text-center" style={{ fontSize: 10 }}>
+          Default
+        </Txt>
+      ) : null}
     </Pressable>
   );
 }
@@ -253,7 +264,7 @@ function AppTile({ app, selected, onPress }: { app: UpiApp; selected: boolean; o
 function Amount({ qr }: { qr: UpiQr }) {
   const { colors } = useTheme();
   const { user } = useAuth();
-  const { apps, lastApp, amountPaise: before, notice, note } = usePayDraft();
+  const { apps, lastApp, defaultApp, amountPaise: before, notice, note } = usePayDraft();
   const fixed = qr.amountPaise != null;
   const [typed, setTyped] = useState(() => rupeesText(before));
   const [picked, setPicked] = useState<string | null>(null);
@@ -273,8 +284,8 @@ function Amount({ qr }: { qr: UpiQr }) {
   const amountPaise = fixed ? qr.amountPaise : parseRupees(typed.replace(/\.$/, ""));
   const tooMuch = amountPaise != null && amountPaise > MAX_PAISE;
   const list = apps ?? [];
-  // The app used last time, or the only one there is. With several and none used yet, you pick.
-  const app = list.find((a) => a.id === (picked ?? lastApp)) ?? (list.length === 1 ? list[0] : null);
+  // Your default, else the app used last, else the only one. With several and neither, you pick.
+  const app = picked === OTHER_APP.id ? OTHER_APP : (list.find((a) => a.id === picked) ?? preselected(list, defaultApp, lastApp));
   const ready = amountPaise != null && !tooMuch && app != null;
   const initial = (qr.name ?? qr.vpa).trim().charAt(0).toUpperCase();
 
@@ -360,17 +371,26 @@ function Amount({ qr }: { qr: UpiQr }) {
             Finding your payment apps…
           </Txt>
         </View>
-      ) : list.length === 0 ? (
-        <Txt tone="muted" className="mt-3 text-sm leading-5">
-          No UPI app was found on this phone. Install GPay, PhonePe, Paytm or your bank&apos;s app, then come back.
-        </Txt>
       ) : (
+        // Every app Finlyt found, then "Other app": Android's own chooser, for one it can't see.
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" className="-mx-1 mt-2">
-          {list.map((a) => (
-            <AppTile key={a.id} app={a} selected={a.id === app?.id} onPress={() => setPicked(a.id)} />
+          {[...list, OTHER_APP].map((a) => (
+            <AppTile key={a.id || "other"} app={a} selected={a.id === app?.id} isDefault={a.id !== "" && a.id === defaultApp} onPress={() => setPicked(a.id)} />
           ))}
         </ScrollView>
       )}
+      {app && app.id !== OTHER_APP.id && list.length > 1 ? (
+        <View className="mt-1 flex-row items-center justify-between px-1">
+          <Txt tone="muted" className="flex-1 text-sm">
+            Always pay with {app.name}
+          </Txt>
+          <Toggle
+            value={defaultApp === app.id}
+            onChange={(on) => payDraft.setDefaultApp(on ? app.id : null)}
+            label={`Always pay with ${app.name}`}
+          />
+        </View>
+      ) : null}
 
       {tooMuch ? (
         <Txt tone="danger" className="mt-2 text-sm">
@@ -434,8 +454,8 @@ function DidItGo({ flight }: { flight: Flight }) {
         title={flight.asScanned ? `Did your payment reach ${payee}?` : `Did ${formatPaise(flight.amountPaise)} reach ${payee}?`}
       >
         {flight.outcome === "pending"
-          ? `${app} says it's still going through. Check ${app} before you answer.`
-          : `${app} didn't tell Finlyt how it went. Check ${app} if you're not sure.`}
+          ? `${cap(app)} says it's still going through. Check ${app} before you answer.`
+          : `${cap(app)} didn't tell Finlyt how it went. Check ${app} if you're not sure.`}
       </Top>
       <Button label="Yes, it's paid" onPress={() => payDraft.answer("success")} className="mt-5" />
       <Button label="No, it didn't go through" variant="secondary" onPress={() => payDraft.answer("failed")} className="mt-2" />
@@ -460,7 +480,7 @@ function Failed({ flight }: { flight: Flight }) {
   return (
     <View>
       <Top icon={CircleX} tone="danger" title="That payment didn't go through">
-        {flight.saidBy === "app" ? `${app.name} said it failed, so nothing is logged.` : "Nothing is logged."}
+        {flight.saidBy === "app" ? `${cap(app.name)} said it failed, so nothing is logged.` : "Nothing is logged."}
         {canDropAmount ? ` If ${app.name} refused straight away, try it without the amount and type ${formatPaise(flight.amountPaise)} there.` : ""}
       </Top>
       <Button label={`Try again with ${app.name}`} onPress={() => retry(flight.asScanned)} className="mt-5" />
@@ -714,7 +734,8 @@ function Paid({ flight }: { flight: Flight }) {
             Paid {formatPaise(flight.amountPaise)}
           </Txt>
           <Txt tone="muted" className="text-sm" numberOfLines={1}>
-            to {payee} · {app}
+            to {payee}
+            {flight.app.id ? ` · ${app}` : ""}
           </Txt>
         </View>
       </View>

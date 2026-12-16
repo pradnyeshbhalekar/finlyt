@@ -97,8 +97,19 @@ class UpiPayModule : Module() {
       paying?.resolve(reply(0, null))
       paying = promise
       try {
+        val intent = if (appId.isEmpty()) {
+          // "Other app": Android's own chooser, which sees every UPI app on the phone, also ones
+          // Finlyt's list can't (a bank app that hides from other apps). It passes the result on.
+          Intent.createChooser(Intent(Intent.ACTION_VIEW, link), "Pay with")
+        } else {
+          Intent(Intent.ACTION_VIEW, link).setPackage(appId).also { intent ->
+            // Named outright when it can be: some bank apps' link filters leave out the DEFAULT
+            // category, which an unnamed (implicit) intent needs, so they'd never open.
+            upiActivity(activity.packageManager, appId)?.let { intent.setClassName(appId, it) }
+          }
+        }
         @Suppress("DEPRECATION")
-        activity.startActivityForResult(Intent(Intent.ACTION_VIEW, link).setPackage(appId), REQUEST_PAY)
+        activity.startActivityForResult(intent, REQUEST_PAY)
       } catch (e: ActivityNotFoundException) {
         paying = null
         promise.reject("ERR_APP_GONE", "That payment app isn't on this phone any more", e)
@@ -146,11 +157,31 @@ class UpiPayModule : Module() {
     )
   }
 
+  /** Every activity that takes a upi://pay link, matched loosely: with or without the DEFAULT and
+   *  BROWSABLE categories, since bank apps declare their filters in different ways. */
+  private fun upiActivities(pm: PackageManager, appId: String? = null): List<android.content.pm.ResolveInfo> {
+    val probes = listOf(
+      Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay")),
+      Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay")).addCategory(Intent.CATEGORY_BROWSABLE),
+    )
+    return probes.flatMap { probe ->
+      if (appId != null) probe.setPackage(appId)
+      try {
+        @Suppress("DEPRECATION")
+        pm.queryIntentActivities(probe, 0)
+      } catch (e: Exception) {
+        emptyList()
+      }
+    }.filter { it.activityInfo?.exported != false }
+  }
+
+  /** The activity in `appId` that takes payment links, to name it outright when paying. */
+  private fun upiActivity(pm: PackageManager, appId: String): String? =
+    upiActivities(pm, appId).firstOrNull()?.activityInfo?.name
+
   private fun upiApps(context: Context): List<Map<String, Any?>> {
     val pm = context.packageManager
-    val probe = Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay"))
-    @Suppress("DEPRECATION")
-    val found = pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+    val found = upiActivities(pm)
     val dir = File(context.cacheDir, "upi-apps").apply { mkdirs() }
     val seen = HashSet<String>()
     val apps = ArrayList<Map<String, Any?>>()
