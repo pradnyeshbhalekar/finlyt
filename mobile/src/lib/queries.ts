@@ -46,6 +46,7 @@ import type {
   TripItemDraft,
   TripNote,
   TripSummary,
+  UpiPaid,
 } from "./types";
 
 export function useMeta() {
@@ -199,6 +200,13 @@ export function useProposeLog() {
       form.append("audio", audio as unknown as Blob);
       return api<Proposal>("/api/log/propose", { method: "POST", form });
     },
+  });
+}
+
+/** A payment made with Scan & pay → the entry Finlyt would log for it. Nothing is saved. */
+export function useProposeUpi() {
+  return useMutation({
+    mutationFn: (body: UpiPaid) => api<Proposal>("/api/log/upi", { method: "POST", body }),
   });
 }
 

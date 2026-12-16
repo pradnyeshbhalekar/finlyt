@@ -22,6 +22,9 @@ function render(name, width, height, body) {
 const text = (x, y, size, weight, color, s, anchor = "start") =>
   `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${color}" text-anchor="${anchor}">${s}</text>`;
 
+// lucide's scan-qr-code, as in src/widgets/widgets.tsx.
+const QR = `<path d="M17 12v4a1 1 0 0 1-1 1h-4"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M17 8V7"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M7 17h.01"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="5" height="5" rx="1"/>`;
+
 fs.mkdirSync(OUT, { recursive: true });
 
 // Today: ₹1,240 of ₹1,500.
@@ -64,11 +67,22 @@ render(
   72,
   `<rect width="340" height="72" rx="36" fill="${C.card}"/>
    ${text(24, 42, 17, 400, C.muted, "Log an expense…")}
+   <g transform="translate(196 24)" fill="none" stroke="${C.muted}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${QR}</g>
    <g transform="translate(240 24)" fill="none" stroke="${C.muted}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
      <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/>
    </g>
    <circle cx="302" cy="36" r="26" fill="${C.fg}"/>
    <path d="M302 27v18M293 36h18" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>`,
+);
+
+// Scan & pay: one blue button.
+render(
+  "scanpay",
+  170,
+  56,
+  `<rect width="170" height="56" rx="28" fill="${C.brand}"/>
+   <g transform="translate(26 16)" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${QR}</g>
+   ${text(58, 33.5, 16, 600, "#FFFFFF", "Scan &amp; pay")}`,
 );
 
 // Last 7 days: ₹7,800, today highlighted.

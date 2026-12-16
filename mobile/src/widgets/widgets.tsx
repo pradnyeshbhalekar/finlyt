@@ -1,5 +1,6 @@
 // The home-screen widgets: Today (spent against the daily limit), Next check-in (and what's left to
-// log), Log an expense (opens straight into typing or talking), and Last 7 days.
+// log), Log an expense (opens straight into typing, talking or Scan & pay), Scan & pay (a button
+// that opens the QR scanner), and Last 7 days.
 // These aren't React Native views: react-native-android-widget turns them into Android RemoteViews,
 // so only its Flex/Text/Svg widgets and a subset of styles work. SVG is drawn to a bitmap.
 // The React Compiler would add hooks (a memo cache) to these components, and widgets can't run hooks.
@@ -17,6 +18,7 @@ export const WIDGETS = {
   Today: { label: "Today", size: { width: 170, height: 170 } },
   CheckIn: { label: "Next check-in", size: { width: 170, height: 170 } },
   LogExpense: { label: "Log an expense", size: { width: 340, height: 84 } },
+  ScanPay: { label: "Scan & pay", size: { width: 170, height: 72 } },
   Week: { label: "Last 7 days", size: { width: 340, height: 220 } },
 } as const;
 export type WidgetName = keyof typeof WIDGETS;
@@ -48,6 +50,8 @@ function colorsFor(name: ThemeName): Colors {
 }
 
 const HOME = "finlyt:///";
+// Home opens the QR scanner, then the pay screen once a UPI QR was read.
+const PAY = `${HOME}?pay=scan`;
 const open = (uri: string) => ({ clickAction: "OPEN_URI", clickActionData: { uri } });
 
 function Card({ c, uri, padding = 18, children }: { c: Colors; uri: string; padding?: number; children: React.ReactNode }) {
@@ -91,6 +95,11 @@ function ring(progress: number, track: string, color: string): string {
     <circle cx="20" cy="20" r="${r}" fill="none" stroke="${track}" stroke-width="5"/>
     ${arc > 0 ? `<circle cx="20" cy="20" r="${r}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${arc.toFixed(2)} ${length.toFixed(2)}" transform="rotate(-90 20 20)"/>` : ""}
   </svg>`;
+}
+
+/** A QR in a viewfinder (lucide's scan-qr-code). */
+function qrIcon(color: string, width: number): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12v4a1 1 0 0 1-1 1h-4"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M17 8V7"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M7 17h.01"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="5" height="5" rx="1"/></svg>`;
 }
 
 function SignedOut({ c }: { c: Colors }) {
@@ -157,6 +166,7 @@ function LogExpense({ c, height }: { c: Colors; height: number }) {
   const button = Math.max(40, Math.min(56, height - 20));
   const mic = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${c.muted}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg>`;
   const plus = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${c.onButton}" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
+  const scan = qrIcon(c.muted, 1.75);
   return (
     <FlexWidget
       {...open(`${HOME}?compose=type`)}
@@ -175,9 +185,16 @@ function LogExpense({ c, height }: { c: Colors; height: number }) {
         <TextWidget text="Log an expense…" style={{ fontSize: 17, fontFamily: F.regular, color: c.muted }} />
       </FlexWidget>
       <FlexWidget
+        {...open(PAY)}
+        accessibilityLabel="Scan and pay"
+        style={{ width: 44, height: "match_parent", alignItems: "center", justifyContent: "center" }}
+      >
+        <SvgWidget svg={scan} style={{ width: 24, height: 24 }} />
+      </FlexWidget>
+      <FlexWidget
         {...open(`${HOME}?compose=voice`)}
         accessibilityLabel="Log by voice"
-        style={{ width: 48, height: "match_parent", alignItems: "center", justifyContent: "center", marginRight: 6 }}
+        style={{ width: 44, height: "match_parent", alignItems: "center", justifyContent: "center", marginRight: 6 }}
       >
         <SvgWidget svg={mic} style={{ width: 24, height: 24 }} />
       </FlexWidget>
@@ -195,6 +212,30 @@ function LogExpense({ c, height }: { c: Colors; height: number }) {
       >
         <SvgWidget svg={plus} style={{ width: 24, height: 24 }} />
       </FlexWidget>
+    </FlexWidget>
+  );
+}
+
+/** One button: opens Finlyt on the QR scanner. */
+function ScanPay({ height }: { height: number }) {
+  const icon = Math.max(20, Math.min(26, height - 28));
+  return (
+    <FlexWidget
+      {...open(PAY)}
+      accessibilityLabel="Scan and pay"
+      style={{
+        height: "match_parent",
+        width: "match_parent",
+        backgroundColor: BRAND,
+        borderRadius: 999,
+        paddingHorizontal: 14,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <SvgWidget svg={qrIcon(WHITE, 2)} style={{ width: icon, height: icon, marginRight: 8 }} />
+      <TextWidget text="Scan & pay" maxLines={1} style={{ fontSize: 16, fontFamily: F.semibold, color: WHITE }} />
     </FlexWidget>
   );
 }
@@ -250,6 +291,7 @@ function Week({ d, c, width, height }: { d: WidgetData; c: Colors; width: number
 function draw(name: WidgetName, d: WidgetData, theme: ThemeName, size: { width: number; height: number }) {
   const c = colorsFor(theme);
   if (name === "LogExpense") return <LogExpense c={c} height={size.height} />;
+  if (name === "ScanPay") return <ScanPay height={size.height} />;
   if (!d.signedIn) return <SignedOut c={c} />;
   if (name === "Today") return <Today d={d} c={c} />;
   if (name === "CheckIn") return <CheckIn d={d} c={c} />;

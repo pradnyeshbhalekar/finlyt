@@ -10,8 +10,16 @@ from ..auth import current_user
 from ..db import get_session
 from ..errors import ApiError
 from ..gemini import get_proposer
-from ..schemas import LogCommitIn, ProposeIn
-from ..services import habits, periods, proposals, quick_parse, sms_paste, trips
+from ..schemas import LogCommitIn, ProposeIn, UpiPayIn
+from ..services import (
+    habits,
+    periods,
+    proposals,
+    quick_parse,
+    sms_paste,
+    trips,
+    upi_pay,
+)
 from ..timeutil import now_utc, today_ist
 from ..validation import parse_body
 
@@ -161,6 +169,17 @@ def receipt():
         )
     result["model"] = model
     return result
+
+
+@bp.post("/log/upi")
+def upi():
+    """A payment made with Scan & pay in, a proposal out. Nothing is saved.
+
+    The amount, the payee, the account and the time are the app's; the note (optional) says what
+    it was for or who owes part of it. `model` is "upi" or "quick" when no AI was involved.
+    """
+    data = parse_body(UpiPayIn)
+    return upi_pay.propose(get_session(), current_user().id, data, now=now_utc())
 
 
 @bp.post("/log/commit")

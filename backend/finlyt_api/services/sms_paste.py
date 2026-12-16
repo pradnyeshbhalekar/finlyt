@@ -69,7 +69,8 @@ def _account(ctx, sms: bank_sms.BankSms) -> tuple[Account, bool]:
     return primary, len(banks) > 1
 
 
-def _brand(name: str) -> str | None:
+def brand_of(name: str) -> str | None:
+    """A brand Finlyt knows in a payee's name: "ZOMATO LTD" is Zomato."""
     for word in re.findall(r"[a-z]+", name.lower()):
         if word in BRANDS:
             return BRANDS[word]
@@ -81,7 +82,7 @@ def _description(sms: bank_sms.BankSms) -> str:
     if not sms.counterparty:
         return {"card": "Card payment", "upi": "UPI payment"}.get(sms.channel, "Bank payment")
     name = display_name(sms.counterparty)
-    if brand := _brand(f"{sms.counterparty} {name}"):
+    if brand := brand_of(f"{sms.counterparty} {name}"):
         return brand
     if name == "UPI QR payment" or name.startswith("UPI "):
         return name
@@ -90,24 +91,32 @@ def _description(sms: bank_sms.BankSms) -> str:
     return f"UPI to {name}" if sms.channel == "upi" else f"Paid {name}"
 
 
-def _person(ctx, sms: bank_sms.BankSms) -> tuple[Person | None, str | None]:
+def person_for(ctx, counterparty: str | None) -> tuple[Person | None, bool]:
     """Someone I know, by a UPI ID or bank-shown name they've paid from, or their full name.
-    Failing that, by first name, with a line saying so: "Rahul Sharma" in an SMS may not be my
-    Rahul, so it's shown for a check instead of taken as him."""
-    if not sms.counterparty:
-        return None, None
-    raw = sms.counterparty.strip().lower()
-    shown = display_name(sms.counterparty)
-    name = shown.lower()
+    Failing that, by first name, and then the second value is True: "Rahul Sharma" may not be my
+    Rahul, so the caller shows it for a check instead of taking it as him."""
+    if not counterparty:
+        return None, False
+    raw = counterparty.strip().lower()
+    name = display_name(counterparty).lower()
     first = name.split()[0] if name.split() else ""
     for p in ctx.people:
         aliases = {a.lower() for a in p.aliases or []}
         if raw in aliases or name in aliases or p.name.lower() == name:
-            return p, None
+            return p, False
     for p in ctx.people:
         if p.name.lower() == first:
-            return p, f"The SMS says “{shown}”. That's taken as {p.name} by first name only: check it's the same person"
-    return None, None
+            return p, True
+    return None, False
+
+
+def _person(ctx, sms: bank_sms.BankSms) -> tuple[Person | None, str | None]:
+    """person_for, with the line shown when the match is by first name only."""
+    person, by_first_name = person_for(ctx, sms.counterparty)
+    if person is None or not by_first_name:
+        return person, None
+    shown = display_name(sms.counterparty)
+    return person, f"The SMS says “{shown}”. That's taken as {person.name} by first name only: check it's the same person"
 
 
 def _when(at: datetime) -> str:

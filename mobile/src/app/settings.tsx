@@ -1,5 +1,6 @@
 // Settings, grouped into a few calm cards: your money, logging, reminders, and more. Details live
-// one tap away (reminder times in a sheet, widgets on their own screen, past imports on Import).
+// one tap away (reminder times in a sheet, widgets and the quick guides on their own screens, past
+// imports on Import).
 import { useQueryClient } from "@tanstack/react-query";
 import Constants from "expo-constants";
 import { router } from "expo-router";
@@ -18,7 +19,9 @@ import {
   MessageSquareHeart,
   Pencil,
   PiggyBank,
+  QrCode,
   Repeat,
+  Share2,
   Sparkles,
   Tag,
   Target,
@@ -226,6 +229,18 @@ export default function Settings() {
             router.dismissTo("/");
             setTimeout(() => tour.start({ from: "settings" }), 450);
           }}
+        />
+        <GroupItem
+          icon={Share2}
+          title="Share to Finlyt"
+          subtitle="Quick guide: log a payment from GPay, PhonePe or an SMS"
+          onPress={() => router.push("/share-guide")}
+        />
+        <GroupItem
+          icon={QrCode}
+          title="Scan & pay"
+          subtitle="Quick guide: pay a shop's QR and it's logged"
+          onPress={() => router.push("/pay-guide")}
         />
         <GroupItem icon={LayoutGrid} title="Home screen widgets" onPress={() => router.push("/widgets")} />
         <GroupItem icon={Sparkles} title="Replay the welcome" onPress={() => prefs.update({ onboarded: false })} />

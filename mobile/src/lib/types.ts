@@ -142,6 +142,19 @@ export type Proposal = {
   model: string;
   /** The note only said the salary came in: nothing to log, ask which day instead. */
   salary?: { day: string; month: string; label: string };
+  /** Scan & pay: nothing says what the payment was for, so the app asks with categories to tap. */
+  ask_category?: boolean;
+};
+
+/** A payment made with Scan & pay, as sent to /api/log/upi. Everything but the note is certain. */
+export type UpiPaid = {
+  amount_paise: number;
+  payee_vpa: string;
+  payee_name: string | null;
+  merchant_code: string | null;
+  account_id: number;
+  note?: string;
+  paid_at: string;
 };
 
 export type LogCommit = {

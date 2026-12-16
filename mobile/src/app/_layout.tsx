@@ -161,6 +161,8 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="duplicates" options={{ ...header, title: "Possible duplicates" }} />
         <Stack.Screen name="category" options={{ ...header, title: "Category" }} />
         <Stack.Screen name="widgets" options={{ ...header, title: "Home screen widgets" }} />
+        <Stack.Screen name="share-guide" options={{ ...header, title: "Share to Finlyt" }} />
+        <Stack.Screen name="pay-guide" options={{ ...header, title: "How Scan & pay works" }} />
         <Stack.Screen name="goals" options={{ ...header, title: "Savings goals" }} />
         <Stack.Screen name="goal/[id]" options={{ ...header, title: "Goal" }} />
         <Stack.Screen name="habits" options={{ ...header, title: "Small habits" }} />
@@ -193,6 +195,7 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
           options={{ ...header, presentation: "modal", title: "Add by hand" }}
         />
         <Stack.Screen name="receipt" options={{ ...header, presentation: "modal", title: "Scan a receipt" }} />
+        <Stack.Screen name="pay" options={{ ...header, presentation: "modal", title: "Scan & pay" }} />
         <Stack.Screen name="share" options={{ animation: "none" }} />
       </Stack.Protected>
       <Stack.Protected guard={signedIn && !prefs.onboarded}>

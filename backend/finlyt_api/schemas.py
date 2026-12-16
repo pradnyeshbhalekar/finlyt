@@ -159,6 +159,19 @@ class ProposeIn(_In):
     txn_ids: list[int] | None = Field(default=None, max_length=60)
 
 
+class UpiPayIn(_In):
+    """POST /api/log/upi: a payment made with Scan & pay (a QR scanned in the app, paid in a UPI app)."""
+
+    amount_paise: int = Field(gt=0, le=10_00_000_00)
+    payee_vpa: str = Field(min_length=3, max_length=256, pattern=r"^[^@\s]+@[^@\s]+$")
+    payee_name: str | None = Field(default=None, max_length=120)
+    # The QR's merchant category code ("5812"); "0000" or nothing for a person's QR.
+    merchant_code: str | None = Field(default=None, max_length=8)
+    account_id: int
+    note: str | None = Field(default=None, max_length=500)
+    paid_at: datetime | None = None
+
+
 class LogCommitIn(_In):
     """A reviewed proposal, saved in one database transaction."""
 

@@ -1,12 +1,13 @@
 // Home: today's check-in. Type (or say) what you spent at the bottom, or tap + to fill in a form,
-// scan a receipt or paste a bank SMS; Gemini (or rules, for simple notes and bank SMS) turns
+// scan a receipt or paste a bank SMS; Scan & pay (the button above the box) pays a UPI QR through
+// a payment app and logs it; Gemini (or rules, for simple notes and bank SMS) turns
 // words into entries that are saved straight away or shown for a quick check, per Settings.
 // Examples above the box can be tapped to try them. Before anything has ever been logged, a card
 // explains the three ways to log. People who already use Finlyt see the tour once after an
 // update that changes it (prefs.tourVersion).
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
-import { ChevronRight, CircleAlert, RefreshCw, Undo2 } from "lucide-react-native";
+import { ChevronRight, CircleAlert, RefreshCw, ScanQrCode, Undo2 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import Animated, { FadeIn, FadeInDown, FadeOut } from "react-native-reanimated";
@@ -42,6 +43,7 @@ import {
 } from "@/lib/log";
 import { logDraft, useLogDraft } from "@/lib/log-draft";
 import { formatPaise } from "@/lib/money";
+import { heldFlight, payDraft, usePayDraft } from "@/lib/pay-draft";
 import { useAuth } from "@/lib/auth";
 import { receiptDraft } from "@/lib/receipt-draft";
 import { useReplyAlert, useSlow } from "@/lib/reply-alert";
@@ -63,7 +65,7 @@ import {
 import { useSplashPlaying } from "@/lib/splash-store";
 import { tour, TOUR_VERSION } from "@/lib/tour";
 import { refreshWidgets, scheduleWidgetRefresh } from "@/widgets/refresh";
-import { useTheme } from "@/lib/theme";
+import { useTheme, WHITE } from "@/lib/theme";
 import type { Expense, Proposal } from "@/lib/types";
 import { confirmDelete as askDelete } from "@/lib/ask-sheet";
 
@@ -72,8 +74,9 @@ const EXAMPLES = ["chai 40", "auto 120 cash", "groceries 850", "lunch 450 with R
 
 export default function Home() {
   const { colors } = useTheme();
-  // From the "Log an expense" widget: finlyt:///?compose=type or ?compose=voice.
-  const { compose, shared } = useLocalSearchParams<{ compose?: string; shared?: string }>();
+  // From the "Log an expense" widget: finlyt:///?compose=type or ?compose=voice. From the Scan &
+  // pay widget and the app-icon shortcut: finlyt:///?pay=scan.
+  const { compose, shared, pay } = useLocalSearchParams<{ compose?: string; shared?: string; pay?: string }>();
   const prefs = usePrefs();
   const { pending, saved, notice, text, txn, tripAsks } = useLogDraft();
 
@@ -148,6 +151,45 @@ export default function Home() {
   const iOwe = (balances.data?.i_owe ?? []).reduce((sum, r) => sum + r.amount_paise, 0);
   const { user } = useAuth();
   const tabBarHeight = useTabBarHeight();
+
+  // Scan & pay. A payment already made but not logged yet (or one whose app didn't say how it
+  // went) takes the button's place until it's finished.
+  const payState = usePayDraft();
+  const heldPay = heldFlight(payState);
+  const scanning = useRef(false);
+
+  /** The button, + → Scan & pay, the widget and the shortcut: scan first, then the pay screen. */
+  async function scanAndPay() {
+    if (scanning.current) return;
+    scanning.current = true;
+    try {
+      if (await payDraft.restore(user?.id ?? null)) {
+        router.push("/pay");
+        return;
+      }
+      const result = await payDraft.scan();
+      if (result.error) logDraft.notice(result.error);
+      else if (result.started) router.push("/pay");
+    } finally {
+      scanning.current = false;
+    }
+  }
+
+  // Fetch Google's scanner and find the payment apps ahead of the first scan. And a payment cut
+  // off by Android stopping Finlyt while the payment app was open is picked up where it stopped.
+  useEffect(() => {
+    payDraft.warm();
+    void payDraft.restore(user?.id ?? null).then((open) => {
+      if (open && !scanning.current) router.push("/pay");
+    });
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (pay !== "scan") return;
+    router.setParams({ pay: undefined });
+    void scanAndPay();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link
+  }, [pay]);
   // At rest the coin is lively: its normal face, then a smile, over and over (see useLivelyMood).
   const restingMood: Mood = "default";
 
@@ -532,31 +574,45 @@ export default function Home() {
             </Animated.View>
           ) : null}
 
-          {showHint ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              className="mb-2"
-              style={{ flexGrow: 0 }}
-              contentContainerClassName="items-center gap-2 pr-2"
+          {/* One row above the box: Scan & pay, then things to try until something's logged today. */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            className="mb-2"
+            style={{ flexGrow: 0 }}
+            contentContainerClassName="items-center gap-2 pr-2"
+          >
+            <Pressable
+              onPress={() => void scanAndPay()}
+              accessibilityRole="button"
+              accessibilityLabel={heldPay ? "Finish your payment" : "Scan and pay"}
+              className={`min-h-11 flex-row items-center gap-2 rounded-full px-4 active:opacity-70 ${heldPay ? "bg-brand" : "bg-accent-soft"}`}
             >
-              <Txt tone="muted" className="text-sm">
-                Try
+              <Icon icon={ScanQrCode} size={18} tone="accent" color={heldPay ? WHITE : undefined} />
+              <Txt weight="semibold" tone={heldPay ? "onBrand" : "accent"} className="text-sm">
+                {heldPay ? `Finish your ${formatPaise(heldPay.amountPaise)} payment` : "Scan & pay"}
               </Txt>
-              {(txn ? ["groceries, paid 200 more in cash"] : EXAMPLES).map((words) => (
-                <Pressable
-                  key={words}
-                  onPress={() => tryExample(words)}
-                  accessibilityRole="button"
-                  accessibilityHint="Puts this in the box"
-                  className="min-h-11 justify-center rounded-full border border-line bg-bg px-4 active:bg-surface"
-                >
-                  <Txt className="text-sm">{words}</Txt>
-                </Pressable>
-              ))}
-            </ScrollView>
-          ) : null}
+            </Pressable>
+            {showHint ? (
+              <>
+                <Txt tone="muted" className="ml-1 text-sm">
+                  Try
+                </Txt>
+                {(txn ? ["groceries, paid 200 more in cash"] : EXAMPLES).map((words) => (
+                  <Pressable
+                    key={words}
+                    onPress={() => tryExample(words)}
+                    accessibilityRole="button"
+                    accessibilityHint="Puts this in the box"
+                    className="min-h-11 justify-center rounded-full border border-line bg-bg px-4 active:bg-surface"
+                  >
+                    <Txt className="text-sm">{words}</Txt>
+                  </Pressable>
+                ))}
+              </>
+            ) : null}
+          </ScrollView>
 
           <TourTarget id="composer">
           <Composer
@@ -579,6 +635,7 @@ export default function Home() {
         onForm={() => router.push("/expense/new")}
         onScan={() => void scanReceipt()}
         onPasteSms={() => void pasteSms()}
+        onPay={() => void scanAndPay()}
       />
       <SalaryDaySheet
         day={salaryDay}

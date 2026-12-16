@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.finlyt.app'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.upipay"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // Google's code scanner: the camera view is Play services' own, so no camera permission is
+  // needed and Finlyt never sees the camera, only the QR's text.
+  implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'
+}

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Finlyt",
     "slug": "pradnyesh",
-    "version": "0.1.8",
+    "version": "0.1.9",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "finlyt",
@@ -22,7 +22,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.finlyt.app",
-      "versionCode": 11,
+      "versionCode": 12,
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS"
@@ -115,13 +115,24 @@
             {
               "name": "LogExpense",
               "label": "Log an expense",
-              "description": "Type or say what you spent, straight from home",
+              "description": "Type or say what you spent, or scan and pay, straight from home",
               "minWidth": "250dp",
               "minHeight": "40dp",
               "targetCellWidth": 4,
               "targetCellHeight": 1,
               "resizeMode": "horizontal",
               "previewImage": "./assets/widget-preview/log.png"
+            },
+            {
+              "name": "ScanPay",
+              "label": "Scan & pay",
+              "description": "Scan a QR and pay with your UPI app; Finlyt logs it",
+              "minWidth": "110dp",
+              "minHeight": "40dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 1,
+              "resizeMode": "horizontal",
+              "previewImage": "./assets/widget-preview/scanpay.png"
             },
             {
               "name": "Week",
@@ -141,6 +152,7 @@
       "./plugins/with-splash-themes.js",
       "./plugins/with-release-signing.js",
       "./plugins/with-gradle-memory.js",
+      "./plugins/with-app-shortcuts.js",
       [
         "expo-sharing",
         {

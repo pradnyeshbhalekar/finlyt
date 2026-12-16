@@ -56,6 +56,7 @@ export function WidgetGallery({ width }: { width: number }) {
         {preview("CheckIn", half, half)}
       </View>
       <View style={{ marginTop: GAP }}>{preview("LogExpense", width, 72)}</View>
+      <View style={{ marginTop: GAP, width: half }}>{preview("ScanPay", half, 56)}</View>
       <View style={{ marginTop: GAP }}>{preview("Week", width, Math.round(width * 0.62))}</View>
       <Txt tone="muted" className="mt-3 text-sm">
         {note ?? "Tap one to add it to your home screen."}

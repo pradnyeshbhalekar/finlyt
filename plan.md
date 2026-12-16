@@ -104,6 +104,7 @@ All routes are under `/api` and use JSON. Every route needs `Authorization: Bear
 | `GET /api/stats` | 1 | Totals for a date range: spend, by category, by day, money out per account, open dues |
 | `POST /api/log/propose` | 3 | Audio and/or text plus pending txn ids in, Gemini proposal and transcript out. Nothing is saved. A pasted bank SMS is read by rules (`model: "sms"`), simple notes too (`"quick"`) |
 | `POST /api/log/receipt` | — | A scanned receipt (multipart, one `image` per page, up to 4, 4 MB together) in, a proposal of one expense paid in full by me out. Nothing is saved; the app asks who owes what and commits it |
+| `POST /api/log/upi` | — | A payment made with Scan & pay in (`amount_paise`, `payee_vpa`, `payee_name`, `merchant_code`, `account_id`, `paid_at`, optional `note`), a proposal out. Nothing is saved. Rules without a note (`model: "upi"`) or with a simple one (`"quick"`), Gemini otherwise; `ask_category` when nothing says what it was for |
 | `POST /api/log/commit` | 3 | Save a reviewed proposal in one database transaction |
 | `GET /api/import/prompt` | 4 | The Claude prompt, built from the current categories and accounts |
 | `POST /api/import/preview` | 4 | Pasted reply in, parsed entries and warnings out, plus `plan` (the chat's budget or plan for this month or week, checked like a check-in plan) or `plan_note` (why it can't come in). Gemini repairs bad JSON |
@@ -217,6 +218,31 @@ Automatic UPI pickup was looked at and dropped: Play Protect in India blocks app
 - **A picture** (a payment screen, a bill): `receiptDraft.readShared` makes it a smaller JPEG first (`DocScanner.shrink`, the scanner module's own resizer, because screenshots can pass the 4 MB limit), then the receipt screen reads it as usual. `RECEIPT_PROMPT` now covers payment screens: the amount paid, the payee ("Zomato", "UPI to Rahul Sharma", never the UPI ID), the time and the account shown; money received, requests and failed payments log nothing.
 - **Text** (a bank SMS): goes into Home's box and is sent like + → Paste a bank SMS (`logBankText`); other text waits in the box.
 - Not done: a payment to someone you owe is logged as an expense, not as paying them back (the receipt route empties settlements); sharing several pictures at once isn't offered.
+- Quick guide (2026-12-16): Settings → More → Share to Finlyt (`app/share-guide.tsx`), three drawn steps. Scan & pay has one beside it (`app/pay-guide.tsx`). Both use `components/guide.tsx`, with made-up data only, because the repo is public.
+
+## Scan & pay (2026-12-16, Finlyt 0.1.9)
+
+The user asked again for payments to arrive "directly". Reading SMS, notifications or accessibility is what Play Protect blocks on a Chrome install, so this goes the other way round: the payment starts in Finlyt. Finlyt scans the QR, a payment app on the phone pays it, and the entry is ready when you come back. No permission is needed. Finlyt never handles the money or the UPI PIN.
+
+**The flow** (`app/pay.tsx`, state in `lib/pay-draft.ts`, text handling in `lib/pay.ts`):
+1. Scan. Google's code scanner (`play-services-code-scanner`, run by Play services: no camera permission) reads the QR. `parseUpiQr` takes `upi://pay?…` links and Bharat QR (the EMV kind) that carries a UPI ID; anything else gets a line saying why.
+2. Amount and app. The amount is typed in Finlyt, or fixed when the QR sets it. "Pay with" lists every app on the phone that opens `upi://pay` (GPay, PhonePe, Paytm, bank apps), last used first. With several apps and none used yet, nothing is preselected.
+3. Pay. `payLink` adds `am=` and `cu=INR` after everything the QR said, so a signed QR's own text is untouched, and the app is opened for a result. A QR with its own amount goes exactly as scanned.
+4. Back. `readReply` reads the app's answer. Only an explicit `Status=SUCCESS` counts as paid. No answer (many apps, and pressing back) asks "Did ₹X reach …?". A failure offers the same app again, another app, or the QR without the amount filled in (some apps refuse an amount passed by another app); that last one asks what was paid before logging.
+5. Save. `POST /api/log/upi` turns the payment into a proposal and the card shows it: the entry, the account it left, an optional note. The user's choices: the account is asked once per payment app and remembered on the phone; the note box comes after paying; an unclear category is asked about with categories to tap. Save commits through `/api/log/commit`. A note is read first and shown before saving when "Check before saving" is on or something's flagged.
+
+**A payment in flight** is written to SecureStore before the payment app opens, because Android can stop Finlyt meanwhile. On the next launch Home opens the pay screen on the question. It's cleared when the payment is logged or left out. Until then Home's button reads "Finish your ₹X payment".
+
+**Where it starts** (the user chose all four): a button in the row above Home's box; + → Scan & pay; a new widget (`ScanPay`) and a QR button on the Log an expense widget; long-press on the app icon (`plugins/with-app-shortcuts.js`). The widget and the shortcut open `finlyt:///?pay=scan`, which Home reads like `?compose=`. All of them scan first and open the pay screen only once a QR was read.
+
+**Backend** (`services/upi_pay.py`). The amount, payee, account and time are the app's, so none are guessed:
+- no note: rules, like a pasted SMS. The payee's name or the QR's merchant category code picks the category; a shop goes by its name, a person as "UPI to Rahul Sharma"; a payment to someone I owe exactly that much is a repayment. When nothing says what it was for, `ask_category` is set.
+- a simple note ("chai", "chai 40, samosa 80"): `quick_parse`, no AI.
+- any other note: Gemini, then the amount, account and time are put back to what was paid; a reading that doesn't add up to the payment is flagged. If the AI fails, the payment is still proposed by rules and the note is kept. The UPI ID is never sent to the model.
+
+**Native** (`modules/upi-pay`): `scan`, `apps` (with each app's icon as a PNG in the cache), `pay` (start for result) and `prepare` (asks Play services to fetch the scanner early). Its manifest adds a `<queries>` entry for `upi`, which Android 11+ needs to see payment apps.
+
+**Not known until it runs on a phone:** whether GPay, PhonePe and bank apps accept a payment handed over by Finlyt, and what each sends back. Reports say some refuse amounts passed in to personal UPI IDs. The fallbacks above (ask when there's no answer, open the QR as scanned) are there for that.
 
 ## Gemini logging (phase 3)
 
