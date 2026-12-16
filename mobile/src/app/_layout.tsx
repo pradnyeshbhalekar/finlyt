@@ -180,7 +180,11 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="duplicates" options={{ ...header, title: "Possible duplicates" }} />
         <Stack.Screen name="category" options={{ ...header, title: "Category" }} />
         <Stack.Screen name="widgets" options={{ ...header, title: "Home screen widgets" }} />
-        <Stack.Screen name="guide" options={{ presentation: "fullScreenModal", animation: "slide_from_bottom" }} />
+        {/* A half-height sheet over the screen underneath, drawn by the guide itself. */}
+        <Stack.Screen
+          name="guide"
+          options={{ presentation: "transparentModal", animation: "fade", contentStyle: { backgroundColor: "transparent" } }}
+        />
         <Stack.Screen name="goals" options={{ ...header, title: "Savings goals" }} />
         <Stack.Screen name="goal/[id]" options={{ ...header, title: "Goal" }} />
         <Stack.Screen name="habits" options={{ ...header, title: "Small habits" }} />

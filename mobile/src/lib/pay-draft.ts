@@ -7,6 +7,7 @@
 // Finlyt while you're in that app; the flight is then still there on the next launch, and Finlyt
 // asks whether it went through instead of losing it. It's cleared once the payment is logged or
 // you say it didn't happen.
+import { requireOptionalNativeModule } from "expo";
 import * as SecureStore from "expo-secure-store";
 import { useSyncExternalStore } from "react";
 
@@ -49,8 +50,10 @@ type State = Kept & {
   /** The half-height sheet over Home is up (components/pay-sheet): how the payment went, and
    *  the entry to save. Closing it keeps the payment; Home's button brings it back. */
   open: boolean;
-  /** The note typed in the sheet, kept if the sheet is put away before saving. */
+  /** The note typed in the sheet (with the amount, or after paying), kept until it's saved. */
   note: string;
+  /** The camera is up in the sheet, looking for a QR. */
+  scanning: boolean;
 };
 
 let state: State = {
@@ -64,6 +67,7 @@ let state: State = {
   settled: false,
   open: false,
   note: "",
+  scanning: false,
 };
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -109,6 +113,10 @@ function ordered(apps: UpiApp[], lastApp: string | null): UpiApp[] {
 }
 
 export const NEEDS_UPDATE = "Scan & pay needs the newest Finlyt. Update the app, then try again.";
+
+/** The in-app camera (expo-camera), which keeps the scanner in half a page. Builds before 0.1.10
+ *  don't have it and use Google's full-screen scanner instead. */
+export const hasCamera = requireOptionalNativeModule("ExpoCamera") !== null;
 
 export const payDraft = {
   /** Called when Home opens: fetch Google's scanner ahead of the first scan, and find the apps. */
@@ -171,7 +179,14 @@ export const payDraft = {
     if (text === null) return { started: false };
     const qr = parseUpiQr(text);
     if ("error" in qr) return { started: false, error: qr.error };
-    set({ qr, amountPaise: null, notice: null, flight: state.flight?.outcome === "failed" ? null : state.flight });
+    set({
+      qr,
+      amountPaise: null,
+      notice: null,
+      scanning: false,
+      open: true,
+      flight: state.flight?.outcome === "failed" ? null : state.flight,
+    });
     void payDraft.findApps();
     return { started: true };
   },
@@ -196,7 +211,7 @@ export const payDraft = {
       saidBy: "app",
       ref: null,
     };
-    set({ flight, qr, amountPaise, lastApp: app.id, notice: null, settled: false, note: "" });
+    set({ flight, qr, amountPaise, lastApp: app.id, notice: null, settled: false, open: true });
     await keep();
     try {
       const reply = await UpiPay.pay(payLink(qr, amountPaise, asScanned), app.id);
@@ -231,9 +246,49 @@ export const payDraft = {
     if (heldFlight(state)) set({ open: true });
   },
 
-  /** Put the sheet away; the payment stays until it's logged or left out. */
+  /**
+   * Scan & pay from Home, the + menu, the widget or the shortcut. A payment still to finish comes
+   * back first. Otherwise the sheet opens on the camera; builds without it use Google's scanner
+   * (full screen), and the sheet opens once a QR is read. `error` says why it couldn't start.
+   */
+  async start(userId: number | null): Promise<{ error?: string }> {
+    if (!UpiPay) return { error: NEEDS_UPDATE };
+    if (await payDraft.restore(userId)) {
+      payDraft.show();
+      return {};
+    }
+    if (state.settled) payDraft.done();
+    if (hasCamera) {
+      set({ scanning: true, open: true, qr: null, amountPaise: null, notice: null, note: "", flight: null });
+      void payDraft.findApps();
+      return {};
+    }
+    set({ note: "" });
+    const result = await payDraft.scan();
+    return result.error ? { error: result.error } : {};
+  },
+
+  /** The camera read a QR: the amount step, or why it can't be paid (the camera stays up). */
+  scanned(text: string): { error?: string } {
+    const qr = parseUpiQr(text);
+    if ("error" in qr) return { error: qr.error };
+    set({ qr, scanning: false, amountPaise: null, notice: null });
+    return {};
+  },
+
+  /** From the camera to Google's full-screen scanner (no camera permission, say). */
+  async fullScanner(): Promise<{ error?: string }> {
+    set({ scanning: false, open: false });
+    const result = await payDraft.scan();
+    return result.error ? { error: result.error } : {};
+  },
+
+  /** Put the sheet away. A payment made (or still in the payment app) stays until it's logged or
+   *  left out; a scan or an amount not paid yet is dropped. */
   hide() {
-    set({ open: false });
+    const { flight, settled } = state;
+    if (flight && !settled && flight.outcome !== "failed") set({ open: false });
+    else payDraft.done();
   },
 
   setNote(note: string) {
@@ -250,7 +305,7 @@ export const payDraft = {
   /** Back to the amount and the apps, for the same QR. */
   again() {
     if (!state.flight) return;
-    set({ qr: state.flight.qr, amountPaise: state.flight.amountPaise, flight: null, notice: null, open: false });
+    set({ qr: state.flight.qr, amountPaise: state.flight.amountPaise, flight: null, notice: null, open: true });
     void keep();
   },
 
@@ -269,7 +324,7 @@ export const payDraft = {
 
   /** Clears everything about the payment in hand. */
   done() {
-    set({ flight: null, qr: null, amountPaise: null, notice: null, settled: false, open: false, note: "" });
+    set({ flight: null, qr: null, amountPaise: null, notice: null, settled: false, open: false, note: "", scanning: false });
     void keep();
   },
 

@@ -160,18 +160,14 @@ export default function Home() {
   const heldPay = heldFlight(payState);
   const scanning = useRef(false);
 
-  /** The button, + → Scan & pay, the widget and the shortcut: scan first, then the pay screen. */
+  /** The button, + → Scan & pay, the widget and the shortcut: the Scan & pay sheet. */
   async function scanAndPay() {
     if (scanning.current) return;
     scanning.current = true;
     try {
-      if (await payDraft.restore(user?.id ?? null)) {
-        payDraft.show();
-        return;
-      }
-      const result = await payDraft.scan();
+      // The sheet over Home: the camera, the amount, paying (components/pay-sheet).
+      const result = await payDraft.start(user?.id ?? null);
       if (result.error) logDraft.notice(result.error);
-      else if (result.started) router.push("/pay");
     } finally {
       scanning.current = false;
     }

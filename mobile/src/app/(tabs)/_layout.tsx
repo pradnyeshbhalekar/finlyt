@@ -5,10 +5,13 @@ import { Tabs } from "expo-router/js-tabs";
 import { PaySheet } from "@/components/pay-sheet";
 import { TabBar } from "@/components/tab-bar";
 import { HeaderAvatar, TabLogo } from "@/components/tab-header";
+import { useIncomingShareWatcher } from "@/lib/incoming-share";
 import { fonts, useTheme } from "@/lib/theme";
 
 export default function TabsLayout() {
   const { colors } = useTheme();
+  // A share from another app that didn't come in as a link still opens (lib/incoming-share).
+  useIncomingShareWatcher();
   return (
     <>
     <Tabs

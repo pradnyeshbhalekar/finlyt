@@ -154,6 +154,14 @@
       "./plugins/with-gradle-memory.js",
       "./plugins/with-app-shortcuts.js",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Finlyt uses the camera to scan UPI QR codes for Scan & pay.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
+      [
         "expo-sharing",
         {
           "android": {

@@ -1,7 +1,8 @@
-// The Scan & pay guide: the pill on Home → Google's scanner → amount and app (app/pay.tsx) → the
-// UPI PIN in the payment app → the "Paid" sheet over Home (components/pay-sheet.tsx). Drawn at a
-// real phone's size (components/phone.tsx) after those screens, with a made-up shop, amount and
-// account; payment apps are named, never drawn with their logos. Redraw when those screens change.
+// The Scan & pay guide: the pill on Home → Google's scanner → the Scan & pay sheet over Home
+// (amount, what for, app; components/pay-sheet.tsx) → the UPI PIN in the payment app → the "Paid"
+// sheet. Drawn at a real phone's size (components/phone.tsx) after those screens, with a made-up
+// shop, amount and account; payment apps are named, never drawn with their logos. Redraw when
+// those screens change.
 import {
   ArrowLeft,
   ArrowUp,
@@ -314,7 +315,7 @@ function ScannerScreen() {
   );
 }
 
-// ── Scan & pay: who, how much, which app ────────────────────────────────────
+// ── Scan & pay: who, how much, what for, which app ──────────────────────────
 
 // Payment apps are named, never drawn: a letter on a colour stands in for each icon.
 const APPS: [string, string, string][] = [
@@ -328,46 +329,25 @@ function AppTile({ letter, name, hue, chosen }: { letter: string; name: string; 
   const { colors } = useTheme();
   return (
     <View
-      className="mr-1 items-center rounded-2xl px-1 pb-2 pt-3"
-      style={{
-        width: 80,
-        backgroundColor: chosen ? colors.accentSoft : "transparent",
-      }}
+      className="mr-1 items-center rounded-2xl px-1 pb-2 pt-2.5"
+      style={{ width: 76, backgroundColor: chosen ? colors.accentSoft : "transparent" }}
     >
       <View>
-        <View
-          className="items-center justify-center"
-          style={{
-            width: 48,
-            height: 48,
-            borderRadius: 14,
-            backgroundColor: hue,
-          }}
-        >
-          <Txt weight="semibold" className="text-xl" style={{ color: "#FFFFFF" }}>
+        <View className="items-center justify-center" style={{ width: 44, height: 44, borderRadius: 13, backgroundColor: hue }}>
+          <Txt weight="semibold" className="text-lg" style={{ color: "#FFFFFF" }}>
             {letter}
           </Txt>
         </View>
         {chosen ? (
           <View
             className="absolute h-5 w-5 items-center justify-center rounded-full bg-brand"
-            style={{
-              right: -6,
-              top: -6,
-              borderWidth: 2,
-              borderColor: colors.accentSoft,
-            }}
+            style={{ right: -6, top: -6, borderWidth: 2, borderColor: colors.accentSoft }}
           >
             <Check size={11} color="#FFFFFF" strokeWidth={3} />
           </View>
         ) : null}
       </View>
-      <Txt
-        weight={chosen ? "semibold" : "regular"}
-        tone={chosen ? "fg" : "muted"}
-        className="mt-1.5 text-center text-xs"
-        numberOfLines={1}
-      >
+      <Txt weight={chosen ? "semibold" : "regular"} tone={chosen ? "fg" : "muted"} className="mt-1 text-center text-xs" numberOfLines={1}>
         {name}
       </Txt>
     </View>
@@ -398,62 +378,68 @@ function NumberPad() {
   );
 }
 
-/** Finlyt's Scan & pay screen: the payee, the amount typed, the apps, and Pay. */
-function AmountScreen() {
+/** The Scan & pay sheet over Home: who, how much, what for, which app, and Pay, above the keyboard. */
+function AmountSheet() {
   const { colors } = useTheme();
   return (
-    <View className="flex-1 bg-bg">
-      <View className="h-14 flex-row items-center gap-6 px-4">
-        <ArrowLeft size={24} color={colors.fg} strokeWidth={1.9} />
-        <Txt weight="semibold" className="text-xl">
-          Scan & pay
-        </Txt>
+    <View className="flex-1">
+      <View style={StyleSheet.absoluteFill}>
+        <HomeScreen tap={false} />
       </View>
-      <View className="flex-1 px-5 pt-2">
-        <View className="items-center">
-          <View className="h-14 w-14 items-center justify-center rounded-full bg-accent-soft">
-            <Txt weight="bold" tone="accent" className="text-xl">
-              G
+      <View style={[StyleSheet.absoluteFill, { top: -STATUS_H, backgroundColor: "rgba(0,0,0,0.5)" }]} />
+      <View className="absolute bottom-0 left-0 right-0">
+        <View className="rounded-t-3xl bg-bg px-5 pb-4 pt-5">
+          <View className="flex-row items-center gap-3">
+            <View className="h-11 w-11 items-center justify-center rounded-full bg-accent-soft">
+              <Txt weight="bold" tone="accent" className="text-lg">
+                G
+              </Txt>
+            </View>
+            <View className="flex-1">
+              <Txt tone="muted" className="text-xs">
+                Paying
+              </Txt>
+              <Txt weight="semibold" className="text-base" numberOfLines={1}>
+                {SHOP}
+              </Txt>
+              <Txt tone="faint" className="text-xs" numberOfLines={1}>
+                {SHOP_UPI}
+              </Txt>
+            </View>
+          </View>
+          <View className="mt-3 h-16 flex-row items-center justify-center rounded-2xl bg-surface">
+            <Txt weight="bold" style={{ fontSize: 28 }}>
+              ₹
+            </Txt>
+            <Txt weight="bold" className="ml-1" style={{ fontSize: 32, letterSpacing: -0.6 }}>
+              120
+            </Txt>
+            <View className="ml-0.5 h-8 w-0.5 rounded-full" style={{ backgroundColor: colors.accent }} />
+          </View>
+          <View className="mt-3 h-12 justify-center rounded-2xl bg-surface px-4">
+            <Txt className="text-base" style={{ color: colors.faint }} numberOfLines={1}>
+              What for? (optional) e.g. dinner, split with Rahul
             </Txt>
           </View>
-          <Txt tone="muted" className="mt-3 text-sm">
-            Paying
-          </Txt>
-          <Txt weight="semibold" className="mt-0.5 text-center text-xl">
-            {SHOP}
-          </Txt>
-          <Txt tone="faint" className="mt-0.5 text-sm">
-            {SHOP_UPI}
-          </Txt>
+          <View className="-mx-1 mt-2 flex-row">
+            {APPS.map(([letter, name, hue], i) => (
+              <AppTile key={name} letter={letter} name={name} hue={hue} chosen={i === 0} />
+            ))}
+          </View>
+          <View className="mt-3">
+            <Tap>
+              <Button label={`Pay ${PAID} with GPay`} onPress={() => {}} />
+            </Tap>
+          </View>
+          <View className="mt-2.5 flex-row items-center justify-center gap-1.5">
+            <Icon icon={ShieldCheck} size={13} tone="faint" />
+            <Txt tone="faint" className="text-xs">
+              Your UPI PIN is entered in GPay. Finlyt never sees it.
+            </Txt>
+          </View>
         </View>
-        <View className="mt-4 flex-row items-center justify-center">
-          <Txt weight="bold" style={{ fontSize: 34, lineHeight: 56 }}>
-            ₹
-          </Txt>
-          <Txt weight="bold" className="ml-1" style={{ fontSize: 48, lineHeight: 56, letterSpacing: -1 }}>
-            120
-          </Txt>
-          <View className="ml-0.5 h-11 w-0.5 rounded-full" style={{ backgroundColor: colors.accent }} />
-        </View>
-        <SectionLabel className="mb-1 mt-5">Pay with</SectionLabel>
-        <View className="-mx-1 flex-row">
-          {APPS.map(([letter, name, hue], i) => (
-            <AppTile key={name} letter={letter} name={name} hue={hue} chosen={i === 0} />
-          ))}
-        </View>
+        <NumberPad />
       </View>
-      <View className="px-5 pb-3 pt-2">
-        <Tap>
-          <Button label={`Pay ${PAID} with GPay`} onPress={() => {}} />
-        </Tap>
-        <View className="mt-3 flex-row items-center justify-center gap-1.5">
-          <Icon icon={ShieldCheck} size={14} tone="faint" />
-          <Txt tone="faint" className="text-xs">
-            Your UPI PIN is entered in GPay. Finlyt never sees it.
-          </Txt>
-        </View>
-      </View>
-      <NumberPad />
     </View>
   );
 }
@@ -618,8 +604,8 @@ export const payGuide: Guide = {
     {
       kind: "step",
       title: "Amount, app, Pay",
-      text: "Type the amount (a QR with an amount fills it in), pick the app to pay with, and tap Pay. The app you used last comes first.",
-      screen: <AmountScreen />,
+      text: "Type the amount (a QR with an amount fills it in), say what it's for if you like, pick the app to pay with, and tap Pay.",
+      screen: <AmountSheet />,
     },
     {
       kind: "step",

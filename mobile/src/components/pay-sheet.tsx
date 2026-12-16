@@ -1,15 +1,31 @@
-// Scan & pay, after paying: a sheet over Home instead of a full page (the user asked for half a
-// page). It comes up when the payment app hands back (lib/pay-draft sets `open`) and holds one of:
+// Scan & pay, all of it in one sheet over Home, about half the screen (the user didn't want full
+// pages). One step at a time, following lib/pay-draft:
+//   scan        the camera, looking for a UPI QR (builds before 0.1.10: Google's full-screen
+//               scanner instead, and the sheet opens on the amount)
+//   amount      who's being paid, how much, what for (optional), which payment app, Pay
+//   waiting     you're in the payment app
 //   did it go?  the app didn't say how it went (many don't), so Finlyt asks
 //   failed      it didn't go through: try again, another app, or without the amount filled in
 //   how much?   the amount was typed in the payment app, so Finlyt asks what was paid
-//   paid        the entry Finlyt will log, the account it left, an optional note, Save
-// Putting it away keeps the payment: Home's button reads "Finish your ₹X payment" until it's
-// logged or left out. Mounted once, by the tabs layout.
+//   paid        the entry Finlyt will log, the account it left, the note, Save
+// Putting it away after paying keeps the payment: Home's button reads "Finish your ₹X payment"
+// until it's logged or left out. Before paying, it drops the scan. Mounted once, by the tabs layout.
+import { requireOptionalNativeModule } from "expo";
+import { Image } from "expo-image";
 import { router } from "expo-router";
-import { CircleAlert, CircleQuestionMark, CircleX, HandCoins, Pencil, Wallet } from "lucide-react-native";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
+import {
+  Check,
+  CircleAlert,
+  CircleQuestionMark,
+  CircleX,
+  HandCoins,
+  Pencil,
+  ScanQrCode,
+  ShieldCheck,
+  Wallet,
+} from "lucide-react-native";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { ActivityIndicator, Keyboard, Linking, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 
 import { useAuth } from "@/lib/auth";
 import { confirmDelete } from "@/lib/ask-sheet";
@@ -17,20 +33,29 @@ import { whenLabel } from "@/lib/dates";
 import { entryCount, hasIssues, isUndoable, proposalToCommit, savedMessage } from "@/lib/log";
 import { logDraft } from "@/lib/log-draft";
 import { formatPaise, parseRupees } from "@/lib/money";
-import { MAX_PAISE, payeeLabel, payNote, rupeesText, tidyAmount } from "@/lib/pay";
+import { MAX_PAISE, payeeLabel, payNote, rupeesText, tidyAmount, type UpiQr } from "@/lib/pay";
 import { payDraft, usePayDraft, type Flight } from "@/lib/pay-draft";
 import { usePrefs } from "@/lib/prefs";
 import { useCommitLog, useMeta, useProposeUpi } from "@/lib/queries";
-import { fonts, useTheme } from "@/lib/theme";
+import { fonts, useTheme, WHITE } from "@/lib/theme";
 import type { Proposal } from "@/lib/types";
 
+import type { UpiApp } from "../../modules/upi-pay";
 import { Coin } from "./brand";
 import { CategoryBadge } from "./category-icon";
 import { Button, Chip, Icon, Sheet, Txt, type IconType } from "./ui";
 
+// The in-app camera, only in builds that have it (0.1.10 on). Loaded only then: importing
+// expo-camera on a phone without its native side would crash the app.
+type CameraModule = typeof import("expo-camera");
+const camera: CameraModule | null = requireOptionalNativeModule("ExpoCamera")
+  ? // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require("expo-camera") as CameraModule)
+  : null;
+
 export function PaySheet() {
-  const { flight, open, settled } = usePayDraft();
-  const visible = open && !settled && flight !== null && flight.outcome !== "waiting";
+  const { flight, open, settled, scanning, qr } = usePayDraft();
+  const visible = open && !settled && (scanning || qr !== null || flight !== null);
 
   // Logged or left out: forgotten once the sheet has faded (so it doesn't go blank on its way out).
   useEffect(() => {
@@ -40,11 +65,17 @@ export function PaySheet() {
   }, [settled]);
 
   let body: ReactNode = null;
-  if (flight?.outcome === "success") {
+  if (scanning && !flight) {
+    body = <Scan />;
+  } else if (flight?.outcome === "waiting") {
+    body = <Waiting flight={flight} />;
+  } else if (!flight && qr) {
+    body = <Amount key={qr.link} qr={qr} />;
+  } else if (flight?.outcome === "success") {
     body = flight.asScanned ? <HowMuch flight={flight} /> : <Paid key={flight.startedAt} flight={flight} />;
   } else if (flight?.outcome === "failed") {
     body = <Failed flight={flight} />;
-  } else if (flight && flight.outcome !== "waiting") {
+  } else if (flight) {
     body = <DidItGo flight={flight} />;
   }
 
@@ -86,6 +117,311 @@ function Link({ label, onPress, tone = "accent" }: { label: string; onPress: () 
   );
 }
 
+// ── The camera ──────────────────────────────────────────────────────────────
+
+function Scan() {
+  const { width } = useWindowDimensions();
+  const [error, setError] = useState<string | null>(null);
+  const read = useRef(false);
+  const permission = camera?.useCameraPermissions();
+  const [status, ask] = permission ?? [null, null];
+  const side = Math.min(width - 40, 300);
+
+  // Ask for the camera the first time; after a "no", the step offers settings or Google's scanner.
+  useEffect(() => {
+    if (status && !status.granted && status.canAskAgain) void ask?.();
+  }, [status, ask]);
+
+  function useFull() {
+    void payDraft.fullScanner().then((r) => r.error && logDraft.notice(r.error));
+  }
+
+  if (!camera) return null;
+  const { CameraView } = camera;
+  const denied = status !== null && !status.granted && !status.canAskAgain;
+
+  return (
+    <View>
+      <Txt weight="semibold" className="text-lg">
+        Scan the shop&apos;s UPI QR
+      </Txt>
+      <Txt tone="muted" className="mt-0.5 text-sm">
+        Fit the QR inside the square. Finlyt reads it and asks the amount.
+      </Txt>
+      <View className="mt-4 items-center">
+        <View className="overflow-hidden rounded-3xl bg-black" style={{ width: side, height: side }}>
+          {status?.granted ? (
+            <CameraView
+              style={{ flex: 1 }}
+              facing="back"
+              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+              onBarcodeScanned={({ data }) => {
+                if (read.current) return;
+                const result = payDraft.scanned(data);
+                if (result.error) {
+                  setError(result.error);
+                  // Give the next QR a chance after a moment.
+                  read.current = true;
+                  setTimeout(() => (read.current = false), 1500);
+                } else {
+                  read.current = true;
+                }
+              }}
+              onMountError={({ message }) => setError(message)}
+            />
+          ) : (
+            <View className="flex-1 items-center justify-center px-6">
+              <Icon icon={ScanQrCode} size={32} color={WHITE} />
+              <Txt tone="onBrand" className="mt-3 text-center text-sm">
+                {denied ? "Finlyt can't use the camera. Allow it in settings, or use Google's scanner." : "Allow the camera to scan."}
+              </Txt>
+            </View>
+          )}
+          {/* The corners of the square to aim at. */}
+          {status?.granted
+            ? [
+                { top: 18, left: 18, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 14 },
+                { top: 18, right: 18, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 14 },
+                { bottom: 18, left: 18, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 14 },
+                { bottom: 18, right: 18, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 14 },
+              ].map((corner, i) => (
+                <View key={i} pointerEvents="none" style={{ position: "absolute", width: 34, height: 34, borderColor: WHITE, ...corner }} />
+              ))
+            : null}
+        </View>
+      </View>
+      {error ? (
+        <Txt tone="danger" className="mt-3 text-center text-sm">
+          {error}
+        </Txt>
+      ) : null}
+      {denied ? (
+        <Button label="Open settings" variant="secondary" onPress={() => void Linking.openSettings()} className="mt-4" />
+      ) : null}
+      <View className="flex-row justify-center gap-6">
+        <Link label="Use Google's scanner" tone="muted" onPress={useFull} />
+        <Link
+          label="How it works"
+          tone="muted"
+          onPress={() => {
+            payDraft.hide();
+            router.push({ pathname: "/guide", params: { ids: "pay" } });
+          }}
+        />
+      </View>
+    </View>
+  );
+}
+
+// ── How much, what for, and with which app ──────────────────────────────────
+
+function AppTile({ app, selected, onPress }: { app: UpiApp; selected: boolean; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      accessibilityLabel={`Pay with ${app.name}`}
+      className="mr-1 items-center rounded-2xl px-1 pb-2 pt-2.5 active:opacity-70"
+      style={{ width: 76, backgroundColor: selected ? colors.accentSoft : "transparent" }}
+    >
+      <View>
+        {app.icon ? (
+          <Image source={{ uri: app.icon }} style={{ width: 44, height: 44, borderRadius: 13 }} contentFit="cover" />
+        ) : (
+          <View className="h-11 w-11 items-center justify-center rounded-2xl bg-surface">
+            <Icon icon={Wallet} size={20} tone="muted" />
+          </View>
+        )}
+        {selected ? (
+          <View
+            className="absolute h-5 w-5 items-center justify-center rounded-full bg-brand"
+            style={{ right: -6, top: -6, borderWidth: 2, borderColor: colors.accentSoft }}
+          >
+            <Check size={11} color={WHITE} strokeWidth={3} />
+          </View>
+        ) : null}
+      </View>
+      <Txt weight={selected ? "semibold" : "regular"} tone={selected ? "fg" : "muted"} className="mt-1 text-center text-xs" numberOfLines={1}>
+        {app.name}
+      </Txt>
+    </Pressable>
+  );
+}
+
+function Amount({ qr }: { qr: UpiQr }) {
+  const { colors } = useTheme();
+  const { user } = useAuth();
+  const { apps, lastApp, amountPaise: before, notice, note } = usePayDraft();
+  const fixed = qr.amountPaise != null;
+  const [typed, setTyped] = useState(() => rupeesText(before));
+  const [picked, setPicked] = useState<string | null>(null);
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+
+  useEffect(() => {
+    if (apps === null) void payDraft.findApps();
+  }, [apps]);
+  // The keyboard comes up by itself once the sheet has settled.
+  useEffect(() => {
+    if (fixed) return;
+    const timer = setTimeout(() => input.current?.focus(), 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the step opens
+  }, []);
+
+  const amountPaise = fixed ? qr.amountPaise : parseRupees(typed.replace(/\.$/, ""));
+  const tooMuch = amountPaise != null && amountPaise > MAX_PAISE;
+  const list = apps ?? [];
+  // The app used last time, or the only one there is. With several and none used yet, you pick.
+  const app = list.find((a) => a.id === (picked ?? lastApp)) ?? (list.length === 1 ? list[0] : null);
+  const ready = amountPaise != null && !tooMuch && app != null;
+  const initial = (qr.name ?? qr.vpa).trim().charAt(0).toUpperCase();
+
+  function pay() {
+    if (!ready || !app || amountPaise == null) return;
+    Keyboard.dismiss();
+    void payDraft.pay(user?.id ?? null, qr, amountPaise, app);
+  }
+
+  return (
+    <View>
+      {/* Who, and how much, on one line. */}
+      <View className="flex-row items-center gap-3">
+        <View className="h-11 w-11 items-center justify-center rounded-full bg-accent-soft">
+          <Txt weight="bold" tone="accent" className="text-lg">
+            {initial}
+          </Txt>
+        </View>
+        <View className="flex-1">
+          <Txt tone="muted" className="text-xs">
+            Paying
+          </Txt>
+          <Txt weight="semibold" className="text-base" numberOfLines={1}>
+            {payeeLabel(qr)}
+          </Txt>
+          {qr.name ? (
+            <Txt tone="faint" className="text-xs" numberOfLines={1}>
+              {qr.vpa}
+            </Txt>
+          ) : null}
+        </View>
+      </View>
+
+      <Pressable
+        onPress={() => input.current?.focus()}
+        disabled={fixed}
+        accessibilityLabel="Amount"
+        className="mt-3 h-16 flex-row items-center justify-center rounded-2xl bg-surface"
+      >
+        <Txt weight="bold" tone={amountPaise != null ? "fg" : "faint"} style={{ fontSize: 28 }}>
+          ₹
+        </Txt>
+        {fixed ? (
+          <Txt weight="bold" className="ml-1" style={{ fontSize: 32, letterSpacing: -0.6 }}>
+            {formatPaise(qr.amountPaise ?? 0).replace("₹", "")}
+          </Txt>
+        ) : (
+          <TextInput
+            ref={input}
+            value={typed}
+            onChangeText={(v) => setTyped(tidyAmount(v))}
+            keyboardType="decimal-pad"
+            placeholder="0"
+            placeholderTextColor={colors.faint}
+            maxLength={10}
+            selectionColor={colors.accent}
+            className="ml-1 text-fg"
+            style={{ fontFamily: fonts.bold, fontSize: 32, minWidth: 30, padding: 0, letterSpacing: -0.6 }}
+          />
+        )}
+      </Pressable>
+      {fixed ? (
+        <Txt tone="faint" className="mt-1 text-center text-xs">
+          This QR sets the amount.
+        </Txt>
+      ) : null}
+
+      <TextInput
+        value={note}
+        onChangeText={payDraft.setNote}
+        placeholder="What for? (optional) e.g. dinner, split with Rahul"
+        placeholderTextColor={colors.faint}
+        returnKeyType="done"
+        maxLength={500}
+        className="mt-3 h-12 rounded-2xl bg-surface px-4 text-base text-fg"
+        style={{ fontFamily: fonts.regular }}
+      />
+
+      {apps === null ? (
+        <View className="mt-3 h-20 flex-row items-center gap-3">
+          <ActivityIndicator color={colors.muted} />
+          <Txt tone="muted" className="text-sm">
+            Finding your payment apps…
+          </Txt>
+        </View>
+      ) : list.length === 0 ? (
+        <Txt tone="muted" className="mt-3 text-sm leading-5">
+          No UPI app was found on this phone. Install GPay, PhonePe, Paytm or your bank&apos;s app, then come back.
+        </Txt>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" className="-mx-1 mt-2">
+          {list.map((a) => (
+            <AppTile key={a.id} app={a} selected={a.id === app?.id} onPress={() => setPicked(a.id)} />
+          ))}
+        </ScrollView>
+      )}
+
+      {tooMuch ? (
+        <Txt tone="danger" className="mt-2 text-sm">
+          That&apos;s more than a UPI payment can be.
+        </Txt>
+      ) : notice ? (
+        <Txt tone="danger" className="mt-2 text-sm">
+          {notice}
+        </Txt>
+      ) : null}
+      <Button
+        label={
+          amountPaise != null && app
+            ? `Pay ${formatPaise(amountPaise)} with ${app.name}`
+            : amountPaise == null
+              ? "Enter the amount"
+              : "Pick a payment app"
+        }
+        onPress={pay}
+        disabled={!ready}
+        className="mt-3"
+      />
+      <View className="mt-2.5 flex-row items-center justify-center gap-1.5">
+        <Icon icon={ShieldCheck} size={13} tone="faint" />
+        <Txt tone="faint" className="text-xs">
+          Your UPI PIN is entered in {app?.name ?? "the payment app"}. Finlyt never sees it.
+        </Txt>
+      </View>
+    </View>
+  );
+}
+
+// ── In the payment app ──────────────────────────────────────────────────────
+
+function Waiting({ flight }: { flight: Flight }) {
+  const { colors } = useTheme();
+  const app = flight.app.name;
+  return (
+    <View className="items-center py-2">
+      <ActivityIndicator color={colors.accent} />
+      <Txt weight="semibold" className="mt-3 text-lg">
+        Waiting for {app}…
+      </Txt>
+      <Txt tone="muted" className="mt-1 text-center text-sm">
+        Finish paying {payeeLabel(flight.qr)} there. Finlyt picks it up when you&apos;re back.
+      </Txt>
+      <Link label={`I'm back from ${app}`} onPress={() => payDraft.answer("unknown")} />
+    </View>
+  );
+}
+
 // ── The app didn't say how it went ──────────────────────────────────────────
 
 function DidItGo({ flight }: { flight: Flight }) {
@@ -116,15 +452,9 @@ function Failed({ flight }: { flight: Flight }) {
   // Finlyt filled the amount in. Some apps refuse that; the QR as scanned may still work.
   const canDropAmount = flight.qr.amountPaise == null && !flight.asScanned;
 
-  // Back on the pay page, which shows "Waiting for …" while the app is open.
+  // The sheet shows "Waiting for …" while the app is open.
   function retry(asScanned: boolean) {
     void payDraft.pay(user?.id ?? null, flight.qr, flight.amountPaise, app, asScanned);
-    router.push("/pay");
-  }
-
-  function another() {
-    payDraft.again();
-    router.push("/pay");
   }
 
   return (
@@ -137,7 +467,7 @@ function Failed({ flight }: { flight: Flight }) {
       {canDropAmount ? (
         <Button label={`Open ${app.name} without the amount`} variant="secondary" onPress={() => retry(true)} className="mt-2" />
       ) : null}
-      <Button label="Pay with another app" variant="secondary" onPress={another} className="mt-2" />
+      <Button label="Pay with another app" variant="secondary" onPress={payDraft.again} className="mt-2" />
       <Link label="It did go through" tone="muted" onPress={() => payDraft.answer("success")} />
     </View>
   );

@@ -5,13 +5,18 @@
 //
 // Home is always under this screen: the root layout waits for sign-in before it opens a link,
 // and its anchor puts Home first. So this goes back to that Home (dismissTo) instead of
-// replacing itself with a second one.
+// replacing itself with a second one. If the link was missed (Finlyt was in the background),
+// lib/incoming-share opens this screen when Finlyt comes to the front.
+//
+// The share is cleared only once its picture has been copied: clearing deletes expo-sharing's
+// copy of the file.
 import { router } from "expo-router";
 import { clearSharedPayloads, getResolvedSharedPayloadsAsync, type ResolvedSharePayload } from "expo-sharing";
 import { useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 
 import { Txt } from "@/components/ui";
+import { incomingShare } from "@/lib/incoming-share";
 import { logDraft } from "@/lib/log-draft";
 import { receiptDraft } from "@/lib/receipt-draft";
 import { useTheme } from "@/lib/theme";
@@ -30,10 +35,18 @@ export default function Share() {
 
   useEffect(() => {
     let live = true;
+    incomingShare.claim();
+    const done = () => {
+      clearSharedPayloads();
+      incomingShare.release();
+    };
     void (async () => {
       const payloads = await readShare();
-      clearSharedPayloads();
-      if (!live) return;
+      console.log(`[share] ${payloads.length} item(s): ${payloads.map((p) => `${p.shareType}/${p.contentType ?? "-"}`).join(", ") || "none"}`);
+      if (!live) {
+        incomingShare.release();
+        return;
+      }
       // Some apps send a picture with a caption: the picture says more.
       const image = payloads.find((p) => p.contentType === "image" && p.contentUri);
       const text = payloads
@@ -42,12 +55,14 @@ export default function Share() {
         .filter(Boolean)
         .join("\n");
       if (image?.contentUri) {
-        void receiptDraft.readShared(image.contentUri);
         router.replace("/receipt");
+        void receiptDraft.readShared(image.contentUri).finally(done);
       } else if (text) {
+        done();
         logDraft.share(text);
         router.dismissTo("/");
       } else {
+        done();
         logDraft.notice("Finlyt can read a payment screen, a bill or a bank SMS. That share had none of them.");
         router.dismissTo("/");
       }

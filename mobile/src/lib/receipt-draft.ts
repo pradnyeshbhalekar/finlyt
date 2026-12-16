@@ -99,19 +99,28 @@ export const receiptDraft = {
   },
   /**
    * A picture shared into Finlyt from another app (usually a UPI app's payment screen): made
-   * smaller first, then read like a scanned page.
+   * smaller first, then read like a scanned page. Resolves once the shared file isn't needed any
+   * more: expo-sharing's copy is deleted when the share is cleared (it was cleared first once, so
+   * every shared picture failed to read).
    */
-  async readShared(uri: string) {
+  async readShared(uri: string): Promise<void> {
     generation += 1;
     const mine = generation;
     set({ pages: [uri], reading: true, proposal: null, error: null });
-    let page = uri;
+    let page: string | null = null;
     try {
       if (DocScanner) page = await DocScanner.shrink(uri);
     } catch (e) {
       console.warn("[receipt] couldn't shrink the shared picture", e);
     }
-    if (mine === generation) void receiptDraft.read([page]);
+    if (mine !== generation) return;
+    if (page) {
+      // Finlyt's own copy: the shared file can be cleared now.
+      void receiptDraft.read([page]);
+      return;
+    }
+    // No copy of our own: read the shared file before it's cleared.
+    await receiptDraft.read([uri]);
   },
   retry() {
     if (state.pages.length) void receiptDraft.read(state.pages);
