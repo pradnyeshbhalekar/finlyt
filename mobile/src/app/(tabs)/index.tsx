@@ -68,6 +68,7 @@ import {
   useSavings,
   useStats,
 } from "@/lib/queries";
+import { firstRun } from "@/lib/first-run";
 import { useSplashPlaying } from "@/lib/splash-store";
 import { tour, TOUR_VERSION, useTour } from "@/lib/tour";
 import { refreshWidgets, scheduleWidgetRefresh } from "@/widgets/refresh";
@@ -370,13 +371,14 @@ export default function Home() {
   }, [prefs.loaded, prefs.tourVersion, splashPlaying]);
 
   // Quick guides not seen yet (a new feature, also one an update brought) open once as cards,
-  // after the welcome and the tour, and only with Home in front (not under the plan chat the tour
-  // can lead to). The deck marks them seen when it closes.
+  // only with Home in front (not under the plan chat the tour can lead to). Someone who has just
+  // finished the welcome and the tour gets them on their next launch instead, so the first run
+  // stays calm (lib/first-run). The deck marks them seen when it closes.
   const touring = useTour().active;
   const focused = useIsFocused();
   useEffect(() => {
     if (!prefs.loaded || splashPlaying || !focused || touring || prefs.tourVersion < TOUR_VERSION) return;
-    if (!unseenGuideIds(prefs.guidesSeen).length) return;
+    if (firstRun.isFirstLaunch() || !unseenGuideIds(prefs.guidesSeen).length) return;
     const timer = setTimeout(() => {
       const ids = unseenGuideIds(prefsRef.current.guidesSeen);
       if (tour.get().active || !ids.length) return;

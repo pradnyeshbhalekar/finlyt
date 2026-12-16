@@ -21,6 +21,7 @@ import { formatPaise } from "@/lib/money";
 import { practiceParse, type PracticeEntry } from "@/lib/practice";
 import { usePrefs } from "@/lib/prefs";
 import { BRAND, fonts, useTheme, WHITE } from "@/lib/theme";
+import { firstRun } from "@/lib/first-run";
 import { tour, TOUR_VERSION } from "@/lib/tour";
 
 type Step = "welcome" | "try" | "checkins";
@@ -228,6 +229,8 @@ export default function Onboarding() {
       await saveCheckIn(DEFAULT_CHECK_IN); // the weekly check-in's usual day; changed in Plan
     } finally {
       // Switches the app to Home; the tour below counts as seen, so Home doesn't start it again.
+      // The quick guides wait for the next launch (lib/first-run).
+      firstRun.onboarded();
       prefs.update({ reviewBeforeSave: review, onboarded: true, tourVersion: TOUR_VERSION });
       // Then the tour of the real app, once Home is up; it goes on to the planning chat if they asked.
       setTimeout(() => tour.start({ from: "onboarding", thenPlan }), 700);
