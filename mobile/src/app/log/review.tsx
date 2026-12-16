@@ -13,6 +13,7 @@ import { WhenSheet } from "@/components/when-sheet";
 import { dayLabel, isoDate, timeLabel } from "@/lib/dates";
 import { isUndoable, savedMessage } from "@/lib/log";
 import { logDraft, useLogDraft } from "@/lib/log-draft";
+import { incomingShare } from "@/lib/incoming-share";
 import { formatPaise, parseRupees } from "@/lib/money";
 import { useCommitLog, useMeta } from "@/lib/queries";
 import { fonts, useTheme } from "@/lib/theme";
@@ -158,8 +159,9 @@ export default function Review() {
     setError(null);
     try {
       const result = await commit.mutateAsync(body);
-      // Leave first so this screen doesn't re-render empty once the draft is cleared.
-      router.back();
+      // Leave first so this screen doesn't re-render empty once the draft is cleared. Something
+      // shared from another app goes back there afterwards (lib/incoming-share).
+      if (!incomingShare.returnIfShared()) router.back();
       logDraft.saved({
         message: savedMessage(body),
         expenseIds: result.expense_ids,

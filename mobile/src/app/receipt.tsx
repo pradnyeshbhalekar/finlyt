@@ -17,6 +17,7 @@ import { Button, Chip, Icon, Segmented, SectionLabel, Txt } from "@/components/u
 import { useAuth } from "@/lib/auth";
 import { whenLabel } from "@/lib/dates";
 import { isUndoable, proposalToCommit, savedMessage } from "@/lib/log";
+import { incomingShare } from "@/lib/incoming-share";
 import { logDraft } from "@/lib/log-draft";
 import { formatPaise, parseRupees } from "@/lib/money";
 import { useCommitLog, useMeta } from "@/lib/queries";
@@ -104,7 +105,8 @@ export default function Receipt() {
 
   function close() {
     receiptDraft.reset();
-    router.back();
+    // A shared payment screen: back to the app it came from (lib/incoming-share).
+    if (!incomingShare.returnIfShared()) router.back();
   }
 
   async function save() {
@@ -122,7 +124,8 @@ export default function Receipt() {
     const body = proposalToCommit(withDues(proposal, split.dues), receiptNote(proposal));
     try {
       const result = await commit.mutateAsync(body);
-      router.back();
+      // A shared payment screen: Home for a moment, then back to the app it came from.
+      if (!incomingShare.returnIfShared()) router.back();
       logDraft.saved({
         message: savedMessage(body),
         expenseIds: result.expense_ids,

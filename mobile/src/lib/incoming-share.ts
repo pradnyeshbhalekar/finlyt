@@ -8,11 +8,39 @@
 import { router } from "expo-router";
 import { getSharedPayloads } from "expo-sharing";
 import { useEffect } from "react";
-import { AppState } from "react-native";
+import { AppState, BackHandler } from "react-native";
 
 let handling = false;
+// Until when a save (or putting the check away) should take you back to the app you shared from.
+// A share that's left alone for longer doesn't send you anywhere later.
+let returnUntil = 0;
+const RETURN_WINDOW_MS = 10 * 60 * 1000;
 
 export const incomingShare = {
+  /**
+   * A share is being logged. Once it's saved, or its check is closed, Finlyt goes back to the app
+   * it was shared from (GPay, Messages), the way sharing into other apps works (the user: "please
+   * bring the user back to gpay").
+   */
+  expectReturn() {
+    returnUntil = Date.now() + RETURN_WINDOW_MS;
+  },
+  /** Something else is being logged now: stay in Finlyt afterwards. */
+  forgetReturn() {
+    returnUntil = 0;
+  },
+  /**
+   * The share is logged (or put away): Home for a moment, so "Saved" shows, then back to the app it
+   * came from. Finlyt goes to the background, it isn't closed (Android 12+ does that for Back on the
+   * home activity, and MainActivity does it on older versions). True if it's going back.
+   */
+  returnIfShared(): boolean {
+    if (Date.now() > returnUntil) return false;
+    returnUntil = 0;
+    router.dismissTo("/");
+    setTimeout(() => BackHandler.exitApp(), 900);
+    return true;
+  },
   /** The share screen has it (until it's read and cleared): nothing else should open it. */
   claim() {
     handling = true;

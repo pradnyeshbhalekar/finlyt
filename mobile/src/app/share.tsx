@@ -54,6 +54,7 @@ export default function Share() {
         .map((p) => p.value.trim())
         .filter(Boolean)
         .join("\n");
+      if (image || text) incomingShare.expectReturn();
       if (image?.contentUri) {
         router.replace("/receipt");
         void receiptDraft.readShared(image.contentUri).finally(done);

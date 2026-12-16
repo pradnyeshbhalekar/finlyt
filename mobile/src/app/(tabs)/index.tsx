@@ -69,6 +69,7 @@ import {
   useStats,
 } from "@/lib/queries";
 import { firstRun } from "@/lib/first-run";
+import { incomingShare } from "@/lib/incoming-share";
 import { useSplashPlaying } from "@/lib/splash-store";
 import { tour, TOUR_VERSION, useTour } from "@/lib/tour";
 import { refreshWidgets, scheduleWidgetRefresh } from "@/widgets/refresh";
@@ -171,6 +172,7 @@ export default function Home() {
   /** The button, + → Scan & pay, the widget and the shortcut: the Scan & pay sheet. */
   async function scanAndPay() {
     if (scanning.current) return;
+    incomingShare.forgetReturn();
     scanning.current = true;
     try {
       // The sheet over Home: the camera, the amount, paying (components/pay-sheet).
@@ -211,9 +213,13 @@ export default function Home() {
       habits: result.habits,
       trip: result.trip,
     });
+    // A bank SMS shared from Messages: back there once it's saved (lib/incoming-share).
+    incomingShare.returnIfShared();
   }
 
-  async function send() {
+  /** `fromShare`: the box holds text shared from another app, so saving it goes back there. */
+  async function send(fromShare = false) {
+    if (!fromShare) incomingShare.forgetReturn();
     const draft = logDraft;
     const { text: typed, note } = logDraft.get();
     const input = typed.trim();
@@ -280,25 +286,26 @@ export default function Home() {
   }
 
   /** A bank SMS goes in the box and is sent; anything else waits in the box to be checked. */
-  async function logBankText(words: string) {
+  async function logBankText(words: string, fromShare = false) {
     logDraft.setText(words.slice(0, 4000));
     if (!looksLikeBankSms(words)) {
       logDraft.notice("That doesn't look like a bank SMS, so it's in the box to check first. Tap the arrow if it's right.");
       return;
     }
-    await send();
+    await send(fromShare);
   }
 
   // Text shared into Finlyt from another app (share.tsx put it in the box): treated like a paste.
   useEffect(() => {
     if (!shared) return;
     const words = logDraft.takeShared();
-    if (words) void logBankText(words);
+    if (words) void logBankText(words, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per share
   }, [shared]);
 
   /** + → Scan a receipt: Google's scanner, then the receipt screen asks who owes you. */
   async function scanReceipt() {
+    incomingShare.forgetReturn();
     const result = await receiptDraft.scan();
     if (result.error) logDraft.notice(result.error);
     else if (result.started) router.push("/receipt");
