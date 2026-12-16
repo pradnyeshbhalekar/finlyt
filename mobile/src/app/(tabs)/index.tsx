@@ -1,14 +1,16 @@
-// Home: today's check-in. Type (or say) what you spent at the bottom, or tap + to fill in a form,
-// scan a receipt or paste a bank SMS; Scan & pay (the button above the box) pays a UPI QR through
-// a payment app and logs it; Gemini (or rules, for simple notes and bank SMS) turns
-// words into entries that are saved straight away or shown for a quick check, per Settings.
-// Examples above the box can be tapped to try them. Before anything has ever been logged, a card
-// explains the three ways to log. People who already use Finlyt see the tour once after an
-// update that changes it (prefs.tourVersion), and quick guides they haven't seen open once as
-// cards (components/guides, prefs.guidesSeen).
+// Home, made simple for someone who's never used Finlyt (the user: "a full makeover to keep it
+// simple"), top to bottom: one big number (what you can still spend today, or what you've spent
+// with a button to set a daily limit); at most one question (a payment to finish, a bigger day,
+// the salary, savings, the check-in); three big labelled ways to add (Scan & pay, Scan a bill,
+// More); today's entries with "See all", or a friendly empty state with things to try; and this
+// month in one line, with money owed only when there is some. Type or say what you spent in the
+// box at the bottom; Gemini (or rules, for simple notes and bank SMS) turns words into entries
+// that are saved straight away or shown for a quick check, per Settings. People who already use
+// Finlyt see the tour once after an update that changes it (prefs.tourVersion), and quick guides
+// they haven't seen open once as cards (components/guides, prefs.guidesSeen).
 import * as Clipboard from "expo-clipboard";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
-import { ChevronRight, CircleAlert, RefreshCw, ScanQrCode, Undo2 } from "lucide-react-native";
+import { ChevronRight, CircleAlert, RefreshCw, Undo2 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import Animated, { FadeIn, FadeInDown, FadeOut } from "react-native-reanimated";
@@ -18,10 +20,9 @@ import { AvatarButton } from "@/components/avatar";
 import { Coin, HeaderLogo, type Mood } from "@/components/brand";
 import { Composer } from "@/components/composer";
 import { ExpenseRow } from "@/components/expense-row";
-import { FirstSteps } from "@/components/first-steps";
 import { unseenGuideIds } from "@/components/guides";
 import { KeyboardAware } from "@/components/keyboard";
-import { CheckInNudge, SummaryTiles, TodayHero } from "@/components/home-summary";
+import { CheckInNudge, FinishPayment, MonthLine, QuickActions, TodayHero } from "@/components/home-summary";
 import { ProposalCard } from "@/components/proposal-card";
 import { ReadingCard, SavedCard } from "@/components/reading-card";
 import { BigDayAsk } from "@/components/big-day-ask";
@@ -45,6 +46,7 @@ import {
 } from "@/lib/log";
 import { logDraft, useLogDraft } from "@/lib/log-draft";
 import { formatPaise } from "@/lib/money";
+import { payeeLabel } from "@/lib/pay";
 import { heldFlight, payDraft, usePayDraft } from "@/lib/pay-draft";
 import { useAuth } from "@/lib/auth";
 import { receiptDraft } from "@/lib/receipt-draft";
@@ -62,12 +64,14 @@ import {
   useProposeLog,
   useRefreshMoney,
   useResolveTxn,
+  useSalaryMonth,
+  useSavings,
   useStats,
 } from "@/lib/queries";
 import { useSplashPlaying } from "@/lib/splash-store";
 import { tour, TOUR_VERSION, useTour } from "@/lib/tour";
 import { refreshWidgets, scheduleWidgetRefresh } from "@/widgets/refresh";
-import { useTheme, WHITE } from "@/lib/theme";
+import { useTheme } from "@/lib/theme";
 import type { Expense, Proposal } from "@/lib/types";
 import { confirmDelete as askDelete } from "@/lib/ask-sheet";
 
@@ -158,6 +162,9 @@ export default function Home() {
   // went) takes the button's place until it's finished.
   const payState = usePayDraft();
   const heldPay = heldFlight(payState);
+  // The questions Home may ask (one at a time, below the top card).
+  const salaryAsk = useSalaryMonth();
+  const savingsAsk = useSavings();
   const scanning = useRef(false);
 
   /** The button, + → Scan & pay, the widget and the shortcut: the Scan & pay sheet. */
@@ -331,8 +338,8 @@ export default function Home() {
   const slow = useSlow(busy);
   // The logo's coin reacts: thinking while Gemini reads, happy for a few seconds after a save.
   const headerMood: Mood = busy || commit.isPending ? "thinking" : saved ? "happy" : restingMood;
-  // The examples only help before anything's logged today.
-  const showHint = !text && !pending && !saved && !notice && !busy && items.length === 0;
+  // Things to try, in the empty Today, while the box is empty.
+  const showExamples = !text && !pending && !busy;
   const firstTime = latest.data !== undefined && latest.data.items.length === 0;
   // Before the first entry Home stays calm: today's total, the three ways to log and the box.
   // The month and owed tiles, the plan nudge and the history link come in once there's something
@@ -418,23 +425,23 @@ export default function Home() {
           <TourTarget id="today">
             <TodayHero spentPaise={day.data?.spend_paise ?? 0} plan={plan.data} />
           </TourTarget>
-          {calm ? null : (
-            <>
-              <TourTarget id="tiles">
-                <SummaryTiles
-                  monthPaise={month.data?.spend_paise ?? 0}
-                  monthLabel={period?.label}
-                  budgetPaise={plan.data?.budget_paise ?? null}
-                  owedToMePaise={owed}
-                  iOwePaise={iOwe}
-                />
-              </TourTarget>
-              <BigDayAsk onError={(message) => logDraft.notice(message)} />
+
+          {/* One question at a time, the most pressing first, so they never pile up. */}
+          {heldPay ? (
+            <View className="mt-3">
+              <FinishPayment amountPaise={heldPay.amountPaise} payee={payeeLabel(heldPay.qr)} onPress={() => void scanAndPay()} />
+            </View>
+          ) : calm ? null : plan.data?.big_day_ask ? (
+            <BigDayAsk onError={(message) => logDraft.notice(message)} />
+          ) : salaryAsk.data?.ask ? (
+            <SalaryAsk onError={(message) => logDraft.notice(message)} />
+          ) : savingsAsk.data?.ask ? (
+            <SavingsAsk />
+          ) : plan.data?.plan && plan.data.check_in_due ? (
+            <View className="mt-3">
               <CheckInNudge plan={plan.data} />
-              <SalaryAsk onError={(message) => logDraft.notice(message)} />
-              <SavingsAsk />
-            </>
-          )}
+            </View>
+          ) : null}
 
           {busy ? <ReadingCard slow={slow} /> : null}
           {cheer && saved && !busy && !pending ? <SavedCard message={saved.message} /> : null}
@@ -465,6 +472,11 @@ export default function Home() {
             </Animated.View>
           ) : null}
 
+          <TourTarget id="add-by-hand" className="mt-7">
+            <SectionLabel className="mb-3">Add an expense</SectionLabel>
+            <QuickActions onPay={() => void scanAndPay()} onScan={() => void scanReceipt()} onMore={() => setAdding(true)} />
+          </TourTarget>
+
           <ToLog
             txns={toLog}
             accounts={accounts}
@@ -476,11 +488,17 @@ export default function Home() {
             }}
           />
 
-          {firstTime ? null : (
-            <TourTarget id="logged" className="mt-8 flex-row items-center justify-between">
-              <SectionLabel>Logged today</SectionLabel>
-            </TourTarget>
-          )}
+          <TourTarget id="logged" className="mt-8 flex-row items-center justify-between">
+            <SectionLabel>Today</SectionLabel>
+            {calm ? null : (
+              <Pressable onPress={() => router.push("/history")} hitSlop={10} accessibilityRole="button" className="flex-row items-center gap-0.5">
+                <Txt weight="medium" tone="accent" className="text-sm">
+                  See all
+                </Txt>
+                <Icon icon={ChevronRight} size={16} tone="accent" />
+              </Pressable>
+            )}
+          </TourTarget>
           <View className="-mx-3 mt-2">
             {items.map((e) => (
               <ExpenseRow
@@ -494,36 +512,43 @@ export default function Home() {
             ))}
           </View>
           {items.length === 0 && !todays.isLoading ? (
-            firstTime ? (
-              <FirstSteps
-                onType={() => router.setParams({ compose: "type" })}
-                onSay={() => router.setParams({ compose: "voice" })}
-                onScan={() => void scanReceipt()}
-                onForm={() => router.push("/expense/new")}
-              />
-            ) : (
-              <View className="mt-6 items-center">
-                <Coin size={56} mood={restingMood} variant="bare" />
-                <Txt tone="muted" className="mt-3 text-center">
-                  Nothing logged yet today.
-                </Txt>
-                <Txt tone="faint" className="mt-1 text-center text-sm">
-                  Type it in the box below or tap the mic. Tap + to scan a receipt, paste a bank SMS or fill in a form.
-                </Txt>
-              </View>
-            )
+            <View className="mt-2 items-center rounded-3xl border border-dashed border-line px-5 py-5">
+              <Coin size={44} mood={restingMood} variant="bare" />
+              <Txt weight="semibold" className="mt-3 text-center text-base">
+                {firstTime ? "Log your first expense" : "Nothing logged yet today"}
+              </Txt>
+              <Txt tone="muted" className="mt-1 text-center text-sm leading-5">
+                Type it in the box at the bottom, the way you&apos;d tell a friend. Or tap the mic and say it.
+              </Txt>
+              {showExamples ? (
+                <View className="mt-3 flex-row flex-wrap justify-center gap-2">
+                  {(txn ? ["groceries, paid 200 more in cash"] : EXAMPLES).map((words) => (
+                    <Pressable
+                      key={words}
+                      onPress={() => tryExample(words)}
+                      accessibilityRole="button"
+                      accessibilityHint="Puts this in the box"
+                      className="min-h-10 justify-center rounded-full border border-line bg-bg px-3.5 active:bg-surface"
+                    >
+                      <Txt className="text-sm">{words}</Txt>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+            </View>
           ) : null}
 
           {calm ? null : (
-            <Pressable
-              onPress={() => router.push("/history")}
-              className="mt-4 flex-row items-center justify-between rounded-2xl py-3 active:opacity-60"
-            >
-              <Txt weight="medium" tone="muted">
-                All history
-              </Txt>
-              <Icon icon={ChevronRight} size={18} tone="muted" />
-            </Pressable>
+            <TourTarget id="tiles" className="mt-8">
+              <SectionLabel className="mb-3">This month</SectionLabel>
+              <MonthLine
+                monthPaise={month.data?.spend_paise ?? 0}
+                monthLabel={period?.label}
+                budgetPaise={plan.data?.budget_paise ?? null}
+                owedToMePaise={owed}
+                iOwePaise={iOwe}
+              />
+            </TourTarget>
           )}
         </ScrollView>
 
@@ -587,50 +612,9 @@ export default function Home() {
             </Animated.View>
           ) : null}
 
-          {/* One row above the box: Scan & pay, then things to try until something's logged today. */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            className="mb-2"
-            style={{ flexGrow: 0 }}
-            contentContainerClassName="items-center gap-2 pr-2"
-          >
-            <Pressable
-              onPress={() => void scanAndPay()}
-              accessibilityRole="button"
-              accessibilityLabel={heldPay ? "Finish your payment" : "Scan and pay"}
-              className={`min-h-11 flex-row items-center gap-2 rounded-full px-4 active:opacity-70 ${heldPay ? "bg-brand" : "bg-accent-soft"}`}
-            >
-              <Icon icon={ScanQrCode} size={18} tone="accent" color={heldPay ? WHITE : undefined} />
-              <Txt weight="semibold" tone={heldPay ? "onBrand" : "accent"} className="text-sm">
-                {heldPay ? `Finish your ${formatPaise(heldPay.amountPaise)} payment` : "Scan & pay"}
-              </Txt>
-            </Pressable>
-            {showHint ? (
-              <>
-                <Txt tone="muted" className="ml-1 text-sm">
-                  Try
-                </Txt>
-                {(txn ? ["groceries, paid 200 more in cash"] : EXAMPLES).map((words) => (
-                  <Pressable
-                    key={words}
-                    onPress={() => tryExample(words)}
-                    accessibilityRole="button"
-                    accessibilityHint="Puts this in the box"
-                    className="min-h-11 justify-center rounded-full border border-line bg-bg px-4 active:bg-surface"
-                  >
-                    <Txt className="text-sm">{words}</Txt>
-                  </Pressable>
-                ))}
-              </>
-            ) : null}
-          </ScrollView>
-
           <TourTarget id="composer">
           <Composer
             busy={busy}
-            onAddByHand={() => setAdding(true)}
             placeholder={txn ? `What was ${txn.name}?` : "Type what you spent, like “chai 40”"}
             hints={hints}
             onSend={() => void send()}
@@ -646,9 +630,7 @@ export default function Home() {
         visible={adding}
         onClose={() => setAdding(false)}
         onForm={() => router.push("/expense/new")}
-        onScan={() => void scanReceipt()}
         onPasteSms={() => void pasteSms()}
-        onPay={() => void scanAndPay()}
       />
       <SalaryDaySheet
         day={salaryDay}

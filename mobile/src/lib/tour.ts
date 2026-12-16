@@ -118,7 +118,7 @@ export function tourSteps(reviewBeforeSave: boolean, short = false): TourStep[] 
         ? {
             ...s,
             title: "This box is where you log",
-            text: "Type what you spent, like “chai 40”, and tap the blue arrow. Or tap the mic to say it, or + to scan a receipt, paste a bank SMS or fill in a form.",
+            text: "Type what you spent, like “chai 40”, and tap the blue arrow. Or tap the mic to say it. The big buttons above pay a QR, scan a bill, or more.",
           }
         : s,
     );
@@ -151,8 +151,9 @@ function fullTour(reviewBeforeSave: boolean): TourStep[] {
       target: "add-by-hand",
       route: "/",
       icon: Plus,
-      title: "More ways under +",
-      text: "Tap + to scan a receipt, paste an SMS from your bank, or fill in a form one box at a time.",
+      title: "Other ways to add",
+      text: "Scan & pay pays a shop's QR with your UPI app and logs it. Scan a bill reads a receipt. More has a bank SMS paste and a form.",
+      radius: 28,
     },
     {
       kind: "spot",
@@ -160,7 +161,7 @@ function fullTour(reviewBeforeSave: boolean): TourStep[] {
       route: "/",
       icon: CalendarDays,
       title: "Your day at a glance",
-      text: "The big number is what you've spent today. Once you plan your month, the bar shows what's left of today's limit.",
+      text: "Once you set a daily limit, the big number is what you can still spend today. Until then it's what you've spent today.",
       radius: 20,
     },
     {
@@ -169,7 +170,7 @@ function fullTour(reviewBeforeSave: boolean): TourStep[] {
       route: "/",
       icon: HandCoins,
       title: "This month, and money owed",
-      text: "What you've spent this month, and what friends owe you. Paid for a friend? Say “lunch 450 with Rahul, he owes 200”.",
+      text: "What you've spent this month. When friends owe you, it shows here too. Paid for a friend? Say “lunch 450 with Rahul, he owes 200”.",
       radius: 28,
     },
     {
