@@ -23,6 +23,7 @@ import { useImportGate } from "@/lib/import-gate";
 import { taps } from "@/lib/motion";
 import { scheduleReminders, syncCheckInDay, useNotificationRedirect } from "@/lib/notifications";
 import { PrefsProvider, usePrefs } from "@/lib/prefs";
+import { TOUR_VERSION } from "@/lib/tour";
 import { fonts, resolveTheme, ThemeContext, themeVars, useTheme } from "@/lib/theme";
 import { scheduleWidgetRefresh } from "@/widgets/refresh";
 
@@ -121,10 +122,19 @@ function Themed({ children }: { children: ReactNode }) {
 }
 
 function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
-  const { status } = useAuth();
+  const { status, user } = useAuth();
   const prefs = usePrefs();
   const { colors } = useTheme();
   const signedIn = status === "signed-in";
+  // Whether the welcome was done is kept on the phone, so a reinstall or a new phone would show
+  // it again. An account that's been used before (the server says so) skips it, and the tour and
+  // the import step with it: Home opens, with only the quick guides for what's new.
+  const returning = signedIn && user?.set_up === true;
+  const onboarded = prefs.onboarded || returning;
+  useEffect(() => {
+    if (returning && prefs.loaded && !prefs.onboarded) prefs.update({ onboarded: true, tourVersion: TOUR_VERSION });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- prefs.update is a new function each render
+  }, [returning, prefs.loaded, prefs.onboarded]);
   const importOpen = useImportGate();
   const ready = fontsLoaded && prefs.loaded && status !== "loading";
   const [introDone, setIntroDone] = useState(false);
@@ -136,13 +146,13 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
 
   // Re-schedule on every launch so reminders survive app updates, reboots and clock changes.
   useEffect(() => {
-    if (signedIn && prefs.onboarded) {
+    if (signedIn && onboarded) {
       void scheduleReminders();
       void syncCheckInDay();
     }
-  }, [signedIn, prefs.onboarded]);
+  }, [signedIn, onboarded]);
 
-  useNotificationRedirect(signedIn && prefs.onboarded);
+  useNotificationRedirect(signedIn && onboarded);
 
   // Text laid out before Inter loads keeps the fallback font's width on Android and gets clipped
   // ("Continu"), so nothing renders until the fonts are in. The splash covers the wait.
@@ -162,7 +172,7 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
   return (
     <>
     <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Protected guard={signedIn && prefs.onboarded}>
+      <Stack.Protected guard={signedIn && onboarded}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="owed" options={{ ...header, title: "Owed" }} />
         <Stack.Screen name="report" options={{ ...header, title: "Month report" }} />
@@ -206,12 +216,12 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="pay" options={{ ...header, presentation: "modal", title: "Scan & pay" }} />
         <Stack.Screen name="share" options={{ animation: "none" }} />
       </Stack.Protected>
-      <Stack.Protected guard={signedIn && !prefs.onboarded}>
+      <Stack.Protected guard={signedIn && !onboarded}>
         <Stack.Screen name="onboarding" />
       </Stack.Protected>
       {/* From Settings once onboarded; during onboarding only after "Import from a chat" (see
           import-gate), or it would be the screen the app opens on. */}
-      <Stack.Protected guard={signedIn && (prefs.onboarded || importOpen)}>
+      <Stack.Protected guard={signedIn && (onboarded || importOpen)}>
         <Stack.Screen name="import" options={{ ...header, title: "Import from AI" }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>

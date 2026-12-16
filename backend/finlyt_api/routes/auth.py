@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from flask import Blueprint, current_app, g, request
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select
+from sqlalchemy.orm import Session
 
 from ..auth import create_session, current_user
 from ..config import Settings
 from ..db import get_session
 from ..defaults import seed_user_defaults
 from ..errors import ApiError
-from ..models import User
+from ..models import Budget, Expense, ImportBatch, SpendingPlan, User
 from ..schemas import GoogleLoginIn
 from ..serializers import user_json
 from ..services import emails
@@ -16,6 +17,18 @@ from ..timeutil import now_utc
 from ..validation import parse_body
 
 bp = Blueprint("auth", __name__)
+
+
+def set_up(s: Session, user_id: int) -> bool:
+    """The account has been used before: something logged, imported or planned. A phone that's new
+    to it (a reinstall, another phone) then skips the welcome, the import step and the tour, and
+    only shows the guides for what's new."""
+    used = or_(*(exists().where(model.user_id == user_id) for model in (Expense, ImportBatch, SpendingPlan, Budget)))
+    return bool(s.scalar(select(used)))
+
+
+def me_json(s: Session, user: User) -> dict:
+    return {**user_json(user), "set_up": set_up(s, user.id)}
 
 
 @bp.post("/auth/google")
@@ -60,12 +73,12 @@ def google_login():
     s.commit()
     if is_new_user:
         emails.send_welcome(user)  # only the first time; never fails the sign-in
-    return {"token": token, "user": user_json(user), "is_new_user": is_new_user}
+    return {"token": token, "user": me_json(s, user), "is_new_user": is_new_user}
 
 
 @bp.get("/auth/me")
 def me():
-    return {"user": user_json(current_user())}
+    return {"user": me_json(get_session(), current_user())}
 
 
 @bp.post("/auth/logout")

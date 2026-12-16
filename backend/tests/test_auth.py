@@ -96,3 +96,22 @@ def test_google_sign_in_takes_over_dev_user(app, client):
     data = sign_in(client, FRIEND)
     assert data["user"]["id"] == dev_id
     assert data["is_new_user"] is False
+
+
+def test_a_used_account_says_so_so_a_new_phone_skips_the_welcome(client):
+    first = sign_in(client)
+    assert first["user"]["set_up"] is False
+    assert client.get("/api/auth/me").get_json()["user"]["set_up"] is False
+    meta = client.get("/api/meta").get_json()
+    bank = next(a["id"] for a in meta["accounts"] if a["kind"] == "bank")
+    entry = {
+        "occurred_at": "2026-12-10T13:00:00+05:30",
+        "description": "Chai",
+        "category_id": None,
+        "payments": [{"account_id": bank, "amount_paise": 4000}],
+        "dues": [],
+    }
+    assert client.post("/api/expenses", json=entry).status_code == 201
+    assert client.get("/api/auth/me").get_json()["user"]["set_up"] is True
+    again = sign_in(client)  # the same account on another phone, or after a reinstall
+    assert again["is_new_user"] is False and again["user"]["set_up"] is True

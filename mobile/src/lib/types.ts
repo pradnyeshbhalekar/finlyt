@@ -1,6 +1,14 @@
 // Shapes returned by the Finlyt API. Amounts are integer paise; times are ISO strings in IST.
 
-export type User = { id: number; email: string; name: string | null; picture_url: string | null };
+export type User = {
+  id: number;
+  email: string;
+  name: string | null;
+  picture_url: string | null;
+  /** The account has been used before (something logged, imported or planned). Older servers
+   *  leave it out. */
+  set_up?: boolean;
+};
 
 export type Account = {
   id: number;
