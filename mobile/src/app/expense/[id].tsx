@@ -1,6 +1,7 @@
 // One entry, as a sheet that opens at half height (drag up for all of it, down to close): what it
-// was, how much was yours, how it was paid, who owes you, and the words it came from. The pencil
-// opens the editor (expense/edit); the bin deletes. Opened by tapping an entry on Home or in History.
+// was, how much was yours, how it was paid, who owes you, and the words it came from. "Edit"
+// opens the editor (expense/edit); "Delete" asks first. Labelled buttons, not bare icons, so
+// someone new knows what they do. Opened by tapping an entry on Home or in History.
 import { router, useLocalSearchParams } from "expo-router";
 import { Check, MessageSquareQuote, Pencil, Trash2 } from "lucide-react-native";
 import { useState } from "react";
@@ -9,7 +10,7 @@ import Animated, { FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CategoryBadge } from "@/components/category-icon";
-import { Divider, Icon, IconButton, Row, SectionLabel, Txt } from "@/components/ui";
+import { Button, Divider, Icon, Row, SectionLabel, Txt } from "@/components/ui";
 import { WhenSheet } from "@/components/when-sheet";
 import { timeLabel } from "@/lib/dates";
 import { formatPaise } from "@/lib/money";
@@ -94,13 +95,6 @@ export default function ExpenseDetail() {
               {entry.description}
             </Txt>
           </View>
-          <IconButton
-            icon={Pencil}
-            label="Edit entry"
-            onPress={() => router.push({ pathname: "/expense/edit", params: { id: String(entry.id) } })}
-            tone="muted"
-          />
-          <IconButton icon={Trash2} label="Delete entry" onPress={confirmDelete} tone="danger" disabled={remove.isPending} />
         </Animated.View>
 
         <Animated.View entering={appear(1)}>
@@ -128,6 +122,16 @@ export default function ExpenseDetail() {
               />
             </>
           ) : null}
+          <View className="mt-4 flex-row gap-3">
+            <Button
+              label="Edit"
+              icon={Pencil}
+              variant="secondary"
+              onPress={() => router.push({ pathname: "/expense/edit", params: { id: String(entry.id) } })}
+              className="flex-1"
+            />
+            <Button label="Delete" icon={Trash2} variant="danger" onPress={confirmDelete} disabled={remove.isPending} className="flex-1" />
+          </View>
         </Animated.View>
 
         <Divider className="my-5" />
