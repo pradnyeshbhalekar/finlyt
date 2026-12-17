@@ -10,7 +10,7 @@ import { FlexWidget, SvgWidget, TextWidget, type WidgetRepresentation } from "re
 
 import { formatPaise } from "@/lib/money";
 import type { ReminderTime } from "@/lib/notifications";
-import { BRAND, palettes, WHITE, type ThemeName } from "@/lib/theme";
+import { BRAND, BRAND_EDGE, palettes, TINT, WHITE, type ThemeName } from "@/lib/theme";
 
 import { nextCheckIn, type WidgetData } from "./data";
 
@@ -32,17 +32,31 @@ const F = {
 };
 
 type Hex = `#${string}`;
-type Colors = { card: Hex; fg: Hex; muted: Hex; bar: Hex; track: Hex; button: Hex; onButton: Hex; danger: Hex };
+type Colors = {
+  dark: boolean;
+  card: Hex;
+  fg: Hex;
+  muted: Hex;
+  bar: Hex;
+  track: Hex;
+  /** The soft disc behind the coin. */
+  soft: Hex;
+  button: Hex;
+  onButton: Hex;
+  danger: Hex;
+};
 
 function colorsFor(name: ThemeName): Colors {
   const p = palettes[name];
   const light = name === "light";
   return {
+    dark: !light,
     card: (light ? WHITE : p.surface) as Hex,
     fg: p.fg as Hex,
     muted: p.muted as Hex,
     bar: (light ? p.surface : p.line) as Hex,
-    track: (light ? p.line : p.line) as Hex,
+    track: p.line as Hex,
+    soft: p.accentSoft as Hex,
     button: p.fg as Hex,
     onButton: (light ? WHITE : p.bg) as Hex,
     danger: p.danger as Hex,
@@ -87,45 +101,97 @@ function clock({ hour, minute }: ReminderTime): string {
   return `${h}${minute ? `:${String(minute).padStart(2, "0")}` : ""} ${hour < 12 ? "AM" : "PM"}`;
 }
 
-function ring(progress: number, track: string, color: string): string {
-  const r = 16;
-  const length = 2 * Math.PI * r;
-  const arc = Math.max(0, Math.min(1, progress)) * length;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40">
-    <circle cx="20" cy="20" r="${r}" fill="none" stroke="${track}" stroke-width="5"/>
-    ${arc > 0 ? `<circle cx="20" cy="20" r="${r}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${arc.toFixed(2)} ${length.toFixed(2)}" transform="rotate(-90 20 20)"/>` : ""}
-  </svg>`;
-}
-
 /** A QR in a viewfinder (lucide's scan-qr-code). */
 function qrIcon(color: string, width: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12v4a1 1 0 0 1-1 1h-4"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M17 8V7"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M7 17h.01"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="5" height="5" rx="1"/></svg>`;
 }
 
-function SignedOut({ c }: { c: Colors }) {
+// ── The coin ─────────────────────────────────────────────────────────────────
+// The same shapes as components/brand.tsx (which draws with react-native-svg, not usable here):
+// a blue coin with white eyes on Light, a white coin with blue eyes on Dark and Ink.
+type Mood = "default" | "happy" | "thinking" | "sleepy";
+
+function coinShapes(dark: boolean, mood: Mood): string {
+  const [face, rim, ring, eyes] = dark ? [WHITE, TINT, TINT, BRAND] : [BRAND, BRAND_EDGE, TINT, WHITE];
+  let e: string;
+  if (mood === "happy" || mood === "sleepy") {
+    // Happy eyes arch up (^ ^), sleepy ones droop (u u).
+    const [l, r] =
+      mood === "happy"
+        ? ["M36.4 53.4Q39.8 45.4 43.2 53.4", "M50.8 53.4Q54.2 45.4 57.6 53.4"]
+        : ["M36.4 51.8Q39.8 56.6 43.2 51.8", "M50.8 51.8Q54.2 56.6 57.6 51.8"];
+    e = [l, r]
+      .map((d) => `<path d="${d}" stroke="${eyes}" stroke-width="3.4" stroke-linecap="round" fill="none"/>`)
+      .join("");
+  } else {
+    const [lx, rx, cy, ry] = mood === "thinking" ? [43.1, 56.1, 47.4, 7.2] : [40.5, 53.5, 51, 7.6];
+    e = `<ellipse cx="${lx}" cy="${cy}" rx="5" ry="${ry}" fill="${eyes}"/><ellipse cx="${rx}" cy="${cy}" rx="5" ry="${ry}" fill="${eyes}"/>`;
+  }
+  return `<g transform="translate(-1.48 -1.74) rotate(-10 50 52)"><path d="M47 21H56A26 31 0 0 1 56 83H47Z" fill="${rim}"/><ellipse cx="47" cy="52" rx="26" ry="31" fill="${face}"/><ellipse cx="47" cy="52" rx="20" ry="25" fill="none" stroke="${ring}" stroke-width="3"/>${e}</g>`;
+}
+
+/** Just the coin, filling its square. */
+function coin(dark: boolean, mood: Mood = "default"): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 64 64" width="64" height="64">${coinShapes(dark, mood)}</svg>`;
+}
+
+/**
+ * The coin in a circle: on a soft disc, or in a ring that fills with `ring.progress` (today's
+ * spending against the limit).
+ */
+function coinMark(c: Colors, mood: Mood, ring?: { progress: number; color: string }): string {
+  const r = 25;
+  const length = 2 * Math.PI * r;
+  const arc = ring ? Math.max(0, Math.min(1, ring.progress)) * length : 0;
+  const circle = ring
+    ? `<circle cx="28" cy="28" r="${r}" fill="none" stroke="${c.track}" stroke-width="5"/>` +
+      (arc > 0
+        ? `<circle cx="28" cy="28" r="${r}" fill="none" stroke="${ring.color}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${arc.toFixed(2)} ${length.toFixed(2)}" transform="rotate(-90 28 28)"/>`
+        : "")
+    : `<circle cx="28" cy="28" r="28" fill="${c.soft}"/>`;
+  // The coin's 64-unit square scaled to 32, centred.
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56" width="56" height="56">${circle}<g transform="translate(12 12) scale(0.5) translate(-18 -18)">${coinShapes(c.dark, mood)}</g></svg>`;
+}
+
+/** The label at the top of a card, with the coin in front of it. */
+function Heading({ c, text }: { c: Colors; text: string }) {
+  return (
+    <FlexWidget style={{ flexDirection: "row", alignItems: "center" }}>
+      <SvgWidget svg={coin(c.dark)} style={{ width: 20, height: 20, marginRight: 8 }} />
+      <Label c={c} text={text} />
+    </FlexWidget>
+  );
+}
+
+/** The coin's circle in the top corner: as big as the card has room for above the label, number and line. */
+function markSize(height: number): number {
+  return Math.round(Math.max(32, Math.min(56, height - 36 - 78)));
+}
+
+function SignedOut({ c, height }: { c: Colors; height: number }) {
+  const mark = markSize(height);
   return (
     <Card c={c} uri={HOME}>
-      <Label c={c} text="Finlyt" />
+      <SvgWidget svg={coinMark(c, "sleepy")} style={{ width: mark, height: mark }} />
       <TextWidget text="Sign in to see your spending" style={{ fontSize: 15, fontFamily: F.medium, color: c.fg }} />
     </Card>
   );
 }
 
-function Today({ d, c }: { d: WidgetData; c: Colors }) {
+function Today({ d, c, height }: { d: WidgetData; c: Colors; height: number }) {
   const limit = d.dailyLimit;
   const over = limit != null && d.todaySpent > limit;
+  const mark = markSize(height);
+  // As in the app: the coin dozes until something is logged today.
+  const mood: Mood = d.todaySpent === 0 ? "sleepy" : over ? "thinking" : "happy";
   return (
     <Card c={c} uri={HOME}>
-      <FlexWidget style={{ width: "match_parent", flexDirection: "row", justifyContent: "space-between" }}>
-        <Label c={c} text="Today" />
-        {limit ? (
-          <SvgWidget
-            svg={ring(d.todaySpent / limit, c.track, over ? c.danger : BRAND)}
-            style={{ width: 40, height: 40 }}
-          />
-        ) : null}
-      </FlexWidget>
+      <SvgWidget
+        svg={coinMark(c, mood, limit ? { progress: d.todaySpent / limit, color: over ? c.danger : BRAND } : undefined)}
+        style={{ width: mark, height: mark }}
+      />
       <FlexWidget style={{ flexDirection: "column" }}>
+        <Label c={c} text="Today" />
         <Big c={c} text={formatPaise(d.todaySpent)} />
         <TextWidget
           text={
@@ -142,13 +208,17 @@ function Today({ d, c }: { d: WidgetData; c: Colors }) {
   );
 }
 
-function CheckIn({ d, c }: { d: WidgetData; c: Colors }) {
+function CheckIn({ d, c, height }: { d: WidgetData; c: Colors; height: number }) {
   const next = nextCheckIn(d.reminders);
   const dot = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" width="8" height="8"><circle cx="4" cy="4" r="4" fill="${d.toLog > 0 || d.todaySpent === 0 ? BRAND : c.track}"/></svg>`;
+  const mark = markSize(height);
+  // Payments waiting: the coin looks up at them. Otherwise it dozes until something is logged.
+  const mood: Mood = d.toLog > 0 ? "thinking" : d.todaySpent === 0 ? "sleepy" : "happy";
   return (
     <Card c={c} uri={HOME}>
-      <Label c={c} text={next?.tomorrow ? "Tomorrow" : "Next check-in"} />
+      <SvgWidget svg={coinMark(c, mood)} style={{ width: mark, height: mark }} />
       <FlexWidget style={{ flexDirection: "column" }}>
+        <Label c={c} text={next?.tomorrow ? "Tomorrow" : "Next check-in"} />
         <Big c={c} text={next ? clock(next.time) : "Off"} />
         <FlexWidget style={{ flexDirection: "row", alignItems: "center", marginTop: 2 }}>
           <SvgWidget svg={dot} style={{ width: 8, height: 8, marginRight: 7 }} />
@@ -164,6 +234,7 @@ function CheckIn({ d, c }: { d: WidgetData; c: Colors }) {
 
 function LogExpense({ c, height }: { c: Colors; height: number }) {
   const button = Math.max(40, Math.min(56, height - 20));
+  const logo = Math.max(24, Math.min(30, height - 36));
   const mic = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${c.muted}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg>`;
   const plus = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${c.onButton}" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
   const scan = qrIcon(c.muted, 1.75);
@@ -175,26 +246,28 @@ function LogExpense({ c, height }: { c: Colors; height: number }) {
         width: "match_parent",
         backgroundColor: c.card,
         borderRadius: 999,
-        paddingLeft: 24,
+        paddingLeft: 14,
         paddingRight: 10,
         flexDirection: "row",
         alignItems: "center",
       }}
     >
+      {/* The coin leads the bar, like a search bar's logo. */}
+      <SvgWidget svg={coin(c.dark)} style={{ width: logo, height: logo, marginRight: 10 }} />
       <FlexWidget {...open(`${HOME}?compose=type`)} style={{ flex: 1, height: "match_parent", justifyContent: "center" }}>
-        <TextWidget text="Log an expense…" style={{ fontSize: 17, fontFamily: F.regular, color: c.muted }} />
+        <TextWidget text="Log an expense…" maxLines={1} style={{ fontSize: 17, fontFamily: F.regular, color: c.muted }} />
       </FlexWidget>
       <FlexWidget
         {...open(PAY)}
         accessibilityLabel="Scan and pay"
-        style={{ width: 44, height: "match_parent", alignItems: "center", justifyContent: "center" }}
+        style={{ width: 40, height: "match_parent", alignItems: "center", justifyContent: "center" }}
       >
         <SvgWidget svg={scan} style={{ width: 24, height: 24 }} />
       </FlexWidget>
       <FlexWidget
         {...open(`${HOME}?compose=voice`)}
         accessibilityLabel="Log by voice"
-        style={{ width: 44, height: "match_parent", alignItems: "center", justifyContent: "center", marginRight: 6 }}
+        style={{ width: 40, height: "match_parent", alignItems: "center", justifyContent: "center", marginRight: 6 }}
       >
         <SvgWidget svg={mic} style={{ width: 24, height: 24 }} />
       </FlexWidget>
@@ -265,7 +338,7 @@ function Week({ d, c, width, height }: { d: WidgetData; c: Colors; width: number
   return (
     <Card c={c} uri={`${HOME}history`} padding={pad}>
       <FlexWidget style={{ width: "match_parent", flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Label c={c} text="Last 7 days" />
+        <Heading c={c} text="Last 7 days" />
         <TextWidget text={formatPaise(total)} style={{ fontSize: 22, fontFamily: F.bold, color: c.fg }} />
       </FlexWidget>
       <FlexWidget style={{ flexDirection: "column", width: "match_parent" }}>
@@ -292,9 +365,9 @@ function draw(name: WidgetName, d: WidgetData, theme: ThemeName, size: { width: 
   const c = colorsFor(theme);
   if (name === "LogExpense") return <LogExpense c={c} height={size.height} />;
   if (name === "ScanPay") return <ScanPay height={size.height} />;
-  if (!d.signedIn) return <SignedOut c={c} />;
-  if (name === "Today") return <Today d={d} c={c} />;
-  if (name === "CheckIn") return <CheckIn d={d} c={c} />;
+  if (!d.signedIn) return <SignedOut c={c} height={size.height} />;
+  if (name === "Today") return <Today d={d} c={c} height={size.height} />;
+  if (name === "CheckIn") return <CheckIn d={d} c={c} height={size.height} />;
   return <Week d={d} c={c} width={size.width} height={size.height} />;
 }
 
