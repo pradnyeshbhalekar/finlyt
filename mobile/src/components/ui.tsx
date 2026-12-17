@@ -351,16 +351,28 @@ export function Chip({
 export function Sheet({
   visible,
   onClose,
+  minHeight,
   children,
 }: {
   visible: boolean;
   onClose: () => void;
+  /**
+   * At least this share of the window's height, so a short step doesn't shrink the sheet. The
+   * content then gets the extra room: a child with `grow` fills it.
+   */
+  minHeight?: number;
   children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const keyboard = useSharedValue(0);
-  const lift = useAnimatedStyle(() => ({ paddingBottom: Math.max(keyboard.get(), insets.bottom) + 16 }));
+  const most = height - insets.top - 8;
+  const least = minHeight ? Math.min(most, Math.round(height * minHeight)) : 0;
+  const lift = useAnimatedStyle(() => ({
+    paddingBottom: Math.max(keyboard.get(), insets.bottom) + 16,
+    // The keyboard's room is added on top, so the content keeps its height while typing.
+    minHeight: least ? Math.min(most, least + Math.max(0, keyboard.get() - insets.bottom)) : 0,
+  }));
   return (
     <Modal
       visible={visible}
@@ -371,7 +383,7 @@ export function Sheet({
       navigationBarTranslucent
     >
       <Pressable className="flex-1 bg-black/50" onPress={onClose} accessibilityLabel="Close" />
-      <Animated.View className="rounded-t-3xl bg-bg px-5 pt-5" style={[{ maxHeight: height - insets.top - 8 }, lift]}>
+      <Animated.View className="rounded-t-3xl bg-bg px-5 pt-5" style={[{ maxHeight: most }, lift]}>
         {ImeInsetView ? (
           <ImeInsetView
             pointerEvents="none"
@@ -381,7 +393,7 @@ export function Sheet({
             }}
           />
         ) : null}
-        {children}
+        {minHeight ? <View style={{ flexGrow: 1 }}>{children}</View> : children}
       </Animated.View>
     </Modal>
   );

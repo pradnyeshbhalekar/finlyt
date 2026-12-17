@@ -16,13 +16,16 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useColorScheme, View, type GestureResponderEvent } from "react-native";
 
 import { AskSheetHost } from "@/components/ask-sheet-host";
+import { BillCameraHost } from "@/components/bill-camera";
 import { TourHost } from "@/components/tour";
 import { Splash } from "@/components/splash";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { useImportGate } from "@/lib/import-gate";
+import { incomingShare } from "@/lib/incoming-share";
 import { taps } from "@/lib/motion";
 import { scheduleReminders, syncCheckInDay, useNotificationRedirect } from "@/lib/notifications";
 import { PrefsProvider, usePrefs } from "@/lib/prefs";
+import { splashStore } from "@/lib/splash-store";
 import { TOUR_VERSION } from "@/lib/tour";
 import { fonts, resolveTheme, ThemeContext, themeVars, useTheme } from "@/lib/theme";
 import { scheduleWidgetRefresh } from "@/widgets/refresh";
@@ -137,7 +140,10 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
   }, [returning, prefs.loaded, prefs.onboarded]);
   const importOpen = useImportGate();
   const ready = fontsLoaded && prefs.loaded && status !== "loading";
-  const [introDone, setIntroDone] = useState(false);
+  // Once per start of the app, not each time Android rebuilds the screen (lib/splash-store).
+  const [introDone, setIntroDone] = useState(() => splashStore.introShown);
+  // Whether this screen was opened from the app icon or by a link (lib/incoming-share).
+  useEffect(() => incomingShare.noteHowOpened(), []);
 
   // The splash screen stays up until fonts, preferences and the saved session are known.
   useEffect(() => {
@@ -236,6 +242,7 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
     </Stack>
     <TourHost />
     <AskSheetHost />
+    <BillCameraHost />
     {ready && !introDone ? <Splash onDone={() => setIntroDone(true)} /> : null}
     </>
   );

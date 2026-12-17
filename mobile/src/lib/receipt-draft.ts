@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 
 import { DocScanner } from "../../modules/doc-scanner";
 import { api } from "./api";
+import { billCamera, hasBillCamera } from "./bill-camera";
 import { alertIfAway } from "./reply-alert";
 import type { Proposal } from "./types";
 
@@ -77,10 +78,19 @@ export const receiptDraft = {
     }
   },
   /**
-   * Opens Google's document scanner; once pages come back, starts reading them. `started` is
-   * false if the scanner was closed; `error` says why it couldn't open.
+   * Opens Finlyt's own bill camera (components/bill-camera), or Google's document scanner on
+   * builds without it or when asked for from the camera; once pages come back, starts reading
+   * them. `started` is false if it was closed; `error` says why the scanner couldn't open.
    */
   async scan(): Promise<{ started: boolean; error?: string }> {
+    if (hasBillCamera) {
+      const taken = await billCamera.take();
+      if (taken === null || (Array.isArray(taken) && !taken.length)) return { started: false };
+      if (taken !== "google") {
+        void receiptDraft.read(taken);
+        return { started: true };
+      }
+    }
     if (!DocScanner) {
       return { started: false, error: "Scanning receipts needs the newest Finlyt. Update the app, then try again." };
     }

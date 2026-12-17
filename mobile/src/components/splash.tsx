@@ -179,12 +179,19 @@ export function Splash({ onDone }: { onDone: () => void }) {
   }
 
   useEffect(() => {
+    splashStore.markIntroShown();
     if (reduceMotion) {
       // Asked for less motion: no splash at all.
       splashStore.finish();
       onDone();
       return;
     }
+    // Whatever happens to the animation, the splash never stays up over the app: it hands over a
+    // moment after it should have ended.
+    const failsafe = setTimeout(() => {
+      splashStore.finish();
+      onDone();
+    }, END + 1500);
     t.set(
       withTiming(END, { duration: END, easing: Easing.linear }, (finished) => {
         "worklet";
@@ -194,6 +201,7 @@ export function Splash({ onDone }: { onDone: () => void }) {
     scheduleCues(0, 1);
     const pending = cues;
     return () => {
+      clearTimeout(failsafe);
       pending.current.forEach(clearTimeout);
       splashStore.finish(); // never leave the header logo hidden
     };

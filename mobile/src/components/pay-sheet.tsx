@@ -1,7 +1,7 @@
-// Scan & pay, all of it in one sheet over Home, about half the screen (the user didn't want full
-// pages). One step at a time, following lib/pay-draft:
-//   scan        the camera, looking for a UPI QR (builds before 0.1.10: Google's full-screen
-//               scanner instead, and the sheet opens on the amount)
+// Scan & pay: the camera full screen, then the rest in a sheet over Home a little over half the
+// screen (the user asked for both). One step at a time, following lib/pay-draft:
+//   scan        the camera, full screen, looking for a UPI QR (builds before 0.1.10: Google's
+//               full-screen scanner instead, and the sheet opens on the amount)
 //   amount      who's being paid, how much, what for (optional), which payment app, Pay
 //   waiting     you're in the payment app
 //   did it go?  the app didn't say how it went (many don't), so Finlyt asks
@@ -10,7 +10,6 @@
 //   paid        the entry Finlyt will log, the account it left, the note, Save
 // Putting it away after paying keeps the payment: Home's button reads "Finish your ₹X payment"
 // until it's logged or left out. Before paying, it drops the scan. Mounted once, by the tabs layout.
-import { requireOptionalNativeModule } from "expo";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import {
@@ -19,16 +18,32 @@ import {
   LayoutGrid,
   CircleQuestionMark,
   CircleX,
+  Flashlight,
+  FlashlightOff,
   HandCoins,
   Pencil,
   ScanQrCode,
   ShieldCheck,
   Wallet,
+  X,
 } from "lucide-react-native";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { ActivityIndicator, Keyboard, Linking, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import {
+  ActivityIndicator,
+  Keyboard,
+  Linking,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/lib/auth";
+import { camera } from "@/lib/camera";
 import { confirmDelete } from "@/lib/ask-sheet";
 import { whenLabel } from "@/lib/dates";
 import { entryCount, hasIssues, isUndoable, proposalToCommit, savedMessage } from "@/lib/log";
@@ -46,13 +61,6 @@ import { Coin } from "./brand";
 import { CategoryBadge } from "./category-icon";
 import { Button, Chip, Icon, Sheet, Toggle, Txt, type IconType } from "./ui";
 
-// The in-app camera, only in builds that have it (0.1.10 on). Loaded only then: importing
-// expo-camera on a phone without its native side would crash the app.
-type CameraModule = typeof import("expo-camera");
-const camera: CameraModule | null = requireOptionalNativeModule("ExpoCamera")
-  ? // eslint-disable-next-line @typescript-eslint/no-require-imports
-    (require("expo-camera") as CameraModule)
-  : null;
 
 export function PaySheet() {
   const { flight, open, settled, scanning, qr } = usePayDraft();
@@ -65,10 +73,9 @@ export function PaySheet() {
     return () => clearTimeout(timer);
   }, [settled]);
 
+  const scan = scanning && !flight;
   let body: ReactNode = null;
-  if (scanning && !flight) {
-    body = <Scan />;
-  } else if (flight?.outcome === "waiting") {
+  if (flight?.outcome === "waiting") {
     body = <Waiting flight={flight} />;
   } else if (!flight && qr) {
     body = <Amount key={qr.link} qr={qr} />;
@@ -81,9 +88,12 @@ export function PaySheet() {
   }
 
   return (
-    <Sheet visible={visible} onClose={payDraft.hide}>
-      {body}
-    </Sheet>
+    <>
+      <Scanner visible={visible && scan} />
+      <Sheet visible={visible && !scan} onClose={payDraft.hide} minHeight={0.6}>
+        {body}
+      </Sheet>
+    </>
   );
 }
 
@@ -123,17 +133,60 @@ function Link({ label, onPress, tone = "accent" }: { label: string; onPress: () 
   );
 }
 
-// ── The camera ──────────────────────────────────────────────────────────────
+// ── The camera, full screen ─────────────────────────────────────────────────
 
-function Scan() {
+/** Everything but the square to aim at is dimmed. */
+const DIM = "rgba(0,0,0,0.62)";
+const SOFT_WHITE = "rgba(255,255,255,0.78)";
+
+/** A round button over the camera: close, the torch. */
+function CameraButton({ icon, label, onPress }: { icon: IconType; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={6}
+      className="h-11 w-11 items-center justify-center rounded-full active:opacity-70"
+      style={{ backgroundColor: "rgba(255,255,255,0.16)" }}
+    >
+      <Icon icon={icon} size={22} color={WHITE} />
+    </Pressable>
+  );
+}
+
+/** A link in white, under the square. */
+function CameraLink({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={8} accessibilityRole="button" className="px-2 py-1 active:opacity-70">
+      <Txt weight="medium" className="text-sm" style={{ color: SOFT_WHITE }}>
+        {label}
+      </Txt>
+    </Pressable>
+  );
+}
+
+/** Its own full-screen window over everything; back closes it, as ✕ does. */
+function Scanner({ visible }: { visible: boolean }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={payDraft.hide} statusBarTranslucent navigationBarTranslucent>
+      {/* Only while it's up, so the camera is let go as soon as it closes. */}
+      {visible ? <ScanScreen /> : <View className="flex-1 bg-black" />}
+    </Modal>
+  );
+}
+
+function ScanScreen() {
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [error, setError] = useState<string | null>(null);
+  const [torch, setTorch] = useState(false);
   const read = useRef(false);
   const permission = camera?.useCameraPermissions();
   const [status, ask] = permission ?? [null, null];
-  const side = Math.min(width - 40, 300);
+  const side = Math.min(width - 72, 290);
 
-  // Ask for the camera the first time; after a "no", the step offers settings or Google's scanner.
+  // Ask for the camera the first time; after a "no", the screen offers settings or Google's scanner.
   useEffect(() => {
     if (status && !status.granted && status.canAskAgain) void ask?.();
   }, [status, ask]);
@@ -144,76 +197,100 @@ function Scan() {
 
   if (!camera) return null;
   const { CameraView } = camera;
+  const granted = status?.granted === true;
   const denied = status !== null && !status.granted && !status.canAskAgain;
 
   return (
-    <View>
-      <Txt weight="semibold" className="text-lg">
-        Scan the shop&apos;s UPI QR
-      </Txt>
-      <Txt tone="muted" className="mt-0.5 text-sm">
-        Fit the QR inside the square. Finlyt reads it and asks the amount.
-      </Txt>
-      <View className="mt-4 items-center">
-        <View className="overflow-hidden rounded-3xl bg-black" style={{ width: side, height: side }}>
-          {status?.granted ? (
-            <CameraView
-              style={{ flex: 1 }}
-              facing="back"
-              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-              onBarcodeScanned={({ data }) => {
-                if (read.current) return;
-                const result = payDraft.scanned(data);
-                if (result.error) {
-                  setError(result.error);
-                  // Give the next QR a chance after a moment.
-                  read.current = true;
-                  setTimeout(() => (read.current = false), 1500);
-                } else {
-                  read.current = true;
-                }
-              }}
-              onMountError={({ message }) => setError(message)}
-            />
-          ) : (
-            <View className="flex-1 items-center justify-center px-6">
-              <Icon icon={ScanQrCode} size={32} color={WHITE} />
-              <Txt tone="onBrand" className="mt-3 text-center text-sm">
-                {denied ? "Finlyt can't use the camera. Allow it in settings, or use Google's scanner." : "Allow the camera to scan."}
+    <View className="flex-1 bg-black">
+      {granted ? (
+        <CameraView
+          style={StyleSheet.absoluteFill}
+          facing="back"
+          enableTorch={torch}
+          barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+          onBarcodeScanned={({ data }) => {
+            if (read.current) return;
+            const result = payDraft.scanned(data);
+            if (result.error) {
+              setError(result.error);
+              // Give the next QR a chance after a moment.
+              read.current = true;
+              setTimeout(() => (read.current = false), 1500);
+            } else {
+              read.current = true;
+            }
+          }}
+          onMountError={({ message }) => setError(message)}
+        />
+      ) : null}
+
+      {/* The dimmed frame around the square, with what to do above it and the way out below. */}
+      <View style={StyleSheet.absoluteFill}>
+        <View className="flex-1 items-center justify-end px-8 pb-7" style={{ backgroundColor: DIM }}>
+          <Txt weight="semibold" tone="onBrand" className="text-center text-xl">
+            Scan the shop&apos;s UPI QR
+          </Txt>
+          <Txt className="mt-1 text-center text-sm leading-5" style={{ color: SOFT_WHITE }}>
+            Fit the QR inside the square. Finlyt reads it and asks the amount.
+          </Txt>
+        </View>
+        <View className="flex-row" style={{ height: side }}>
+          <View className="flex-1" style={{ backgroundColor: DIM }} />
+          <View style={{ width: side }} className="items-center justify-center">
+            {granted ? (
+              // The corners of the square, just outside it.
+              [
+                { top: -3, left: -3, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 18 },
+                { top: -3, right: -3, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 18 },
+                { bottom: -3, left: -3, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 18 },
+                { bottom: -3, right: -3, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: 18 },
+              ].map((corner, i) => (
+                <View key={i} pointerEvents="none" style={{ position: "absolute", width: 40, height: 40, borderColor: WHITE, ...corner }} />
+              ))
+            ) : (
+              <View className="items-center px-6">
+                <Icon icon={ScanQrCode} size={36} color={WHITE} />
+                <Txt tone="onBrand" className="mt-3 text-center text-sm leading-5">
+                  {denied ? "Finlyt can't use the camera. Allow it in settings, or use Google's scanner." : "Allow the camera to scan."}
+                </Txt>
+              </View>
+            )}
+          </View>
+          <View className="flex-1" style={{ backgroundColor: DIM }} />
+        </View>
+        <View className="flex-1 items-center px-8 pt-6" style={{ backgroundColor: DIM, paddingBottom: insets.bottom + 20 }}>
+          {error ? (
+            <View className="rounded-full px-4 py-2" style={{ backgroundColor: "rgba(0,0,0,0.6)" }}>
+              <Txt className="text-center text-sm" style={{ color: "#FF8A80" }}>
+                {error}
               </Txt>
             </View>
-          )}
-          {/* The corners of the square to aim at. */}
-          {status?.granted
-            ? [
-                { top: 18, left: 18, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 14 },
-                { top: 18, right: 18, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 14 },
-                { bottom: 18, left: 18, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 14 },
-                { bottom: 18, right: 18, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 14 },
-              ].map((corner, i) => (
-                <View key={i} pointerEvents="none" style={{ position: "absolute", width: 34, height: 34, borderColor: WHITE, ...corner }} />
-              ))
-            : null}
+          ) : null}
+          {denied ? <Button label="Open settings" variant="secondary" onPress={() => void Linking.openSettings()} className="mt-4 self-stretch" /> : null}
+          <View className="flex-1" />
+          <View className="flex-row justify-center gap-4">
+            <CameraLink label="Use Google's scanner" onPress={useFull} />
+            <CameraLink
+              label="How it works"
+              onPress={() => {
+                payDraft.hide();
+                router.push({ pathname: "/guide", params: { ids: "pay" } });
+              }}
+            />
+          </View>
         </View>
       </View>
-      {error ? (
-        <Txt tone="danger" className="mt-3 text-center text-sm">
-          {error}
-        </Txt>
-      ) : null}
-      {denied ? (
-        <Button label="Open settings" variant="secondary" onPress={() => void Linking.openSettings()} className="mt-4" />
-      ) : null}
-      <View className="flex-row justify-center gap-6">
-        <Link label="Use Google's scanner" tone="muted" onPress={useFull} />
-        <Link
-          label="How it works"
-          tone="muted"
-          onPress={() => {
-            payDraft.hide();
-            router.push({ pathname: "/guide", params: { ids: "pay" } });
-          }}
-        />
+
+      {/* Close and the torch, over the top. */}
+      <View className="absolute flex-row justify-between" style={{ top: insets.top + 8, left: 16, right: 16 }}>
+        <CameraButton icon={X} label="Close the scanner" onPress={payDraft.hide} />
+        {granted ? (
+          <CameraButton
+            icon={torch ? FlashlightOff : Flashlight}
+            label={torch ? "Turn the torch off" : "Turn the torch on"}
+            onPress={() => setTorch((on) => !on)}
+          />
+        ) : null}
       </View>
     </View>
   );
@@ -296,7 +373,7 @@ function Amount({ qr }: { qr: UpiQr }) {
   }
 
   return (
-    <View>
+    <View className="grow">
       {/* Who, and how much, on one line. */}
       <View className="flex-row items-center gap-3">
         <View className="h-11 w-11 items-center justify-center rounded-full bg-accent-soft">
@@ -373,7 +450,16 @@ function Amount({ qr }: { qr: UpiQr }) {
         </View>
       ) : (
         // Every app Finlyt found, then "Other app": Android's own chooser, for one it can't see.
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" className="-mx-1 mt-2">
+        // A ScrollView grows by default: in the taller sheet the row took the spare room and the
+        // chosen tile stretched down to the switch. It keeps its own height.
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          className="-mx-1 mt-2"
+          style={{ flexGrow: 0 }}
+          contentContainerStyle={{ alignItems: "flex-start" }}
+        >
           {[...list, OTHER_APP].map((a) => (
             <AppTile key={a.id || "other"} app={a} selected={a.id === app?.id} isDefault={a.id !== "" && a.id === defaultApp} onPress={() => setPicked(a.id)} />
           ))}
@@ -392,6 +478,8 @@ function Amount({ qr }: { qr: UpiQr }) {
         </View>
       ) : null}
 
+      {/* The sheet is a little over half the screen: Pay sits at its foot. */}
+      <View className="grow" />
       {tooMuch ? (
         <Txt tone="danger" className="mt-2 text-sm">
           That&apos;s more than a UPI payment can be.
@@ -429,7 +517,7 @@ function Waiting({ flight }: { flight: Flight }) {
   const { colors } = useTheme();
   const app = flight.app.name;
   return (
-    <View className="items-center py-2">
+    <View className="grow items-center justify-center py-2">
       <ActivityIndicator color={colors.accent} />
       <Txt weight="semibold" className="mt-3 text-lg">
         Waiting for {app}…
@@ -448,7 +536,7 @@ function DidItGo({ flight }: { flight: Flight }) {
   const app = flight.app.name;
   const payee = payeeLabel(flight.qr);
   return (
-    <View>
+    <View className="grow">
       <Top
         icon={CircleQuestionMark}
         title={flight.asScanned ? `Did your payment reach ${payee}?` : `Did ${formatPaise(flight.amountPaise)} reach ${payee}?`}
@@ -457,6 +545,7 @@ function DidItGo({ flight }: { flight: Flight }) {
           ? `${cap(app)} says it's still going through. Check ${app} before you answer.`
           : `${cap(app)} didn't tell Finlyt how it went. Check ${app} if you're not sure.`}
       </Top>
+      <View className="grow" />
       <Button label="Yes, it's paid" onPress={() => payDraft.answer("success")} className="mt-5" />
       <Button label="No, it didn't go through" variant="secondary" onPress={() => payDraft.answer("failed")} className="mt-2" />
     </View>
@@ -478,11 +567,12 @@ function Failed({ flight }: { flight: Flight }) {
   }
 
   return (
-    <View>
+    <View className="grow">
       <Top icon={CircleX} tone="danger" title="That payment didn't go through">
         {flight.saidBy === "app" ? `${cap(app.name)} said it failed, so nothing is logged.` : "Nothing is logged."}
         {canDropAmount ? ` If ${app.name} refused straight away, try it without the amount and type ${formatPaise(flight.amountPaise)} there.` : ""}
       </Top>
+      <View className="grow" />
       <Button label={`Try again with ${app.name}`} onPress={() => retry(flight.asScanned)} className="mt-5" />
       {canDropAmount ? (
         <Button label={`Open ${app.name} without the amount`} variant="secondary" onPress={() => retry(true)} className="mt-2" />
@@ -501,7 +591,7 @@ function HowMuch({ flight }: { flight: Flight }) {
   const amountPaise = parseRupees(typed.replace(/\.$/, ""));
   const ok = amountPaise != null && amountPaise <= MAX_PAISE;
   return (
-    <View>
+    <View className="grow">
       <Top icon={CircleQuestionMark} title="How much did you pay?">
         You typed it in {flight.app.name}, so Finlyt checks before logging it.
       </Top>
@@ -522,6 +612,7 @@ function HowMuch({ flight }: { flight: Flight }) {
           style={{ fontFamily: fonts.bold, fontSize: 32, minWidth: 30, padding: 0 }}
         />
       </View>
+      <View className="grow" />
       <Button
         label="That's what I paid"
         onPress={() => ok && amountPaise != null && payDraft.confirmAmount(amountPaise)}
@@ -725,7 +816,7 @@ function Paid({ flight }: { flight: Flight }) {
   const busy = read.isPending || commit.isPending;
 
   return (
-    <View>
+    <View className="grow">
       {/* What happened, in one row. */}
       <View className="flex-row items-center gap-3">
         <Coin size={40} mood="happy" variant="bare" />
@@ -741,7 +832,12 @@ function Paid({ flight }: { flight: Flight }) {
       </View>
 
       {/* Everything else scrolls if a note made the entry long; the button stays put. */}
-      <ScrollView style={{ maxHeight: 340 }} className="mt-4" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={{ maxHeight: 340, flexGrow: 0 }}
+        className="mt-4"
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         <View className="rounded-3xl bg-surface p-4">
           <Txt weight="semibold" tone="muted" className="text-xs uppercase" style={{ letterSpacing: 0.6 }}>
             {fresh ? "Your note, read. Look right?" : "Finlyt will log"}
@@ -915,6 +1011,7 @@ function Paid({ flight }: { flight: Flight }) {
         style={{ fontFamily: fonts.regular }}
       />
 
+      <View className="grow" />
       {error ? (
         <Txt tone="danger" className="mt-2 text-sm">
           {error}

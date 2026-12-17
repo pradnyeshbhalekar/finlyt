@@ -1,10 +1,29 @@
-// Plan, made simple (the user wanted the whole app easy for someone new): one card for the month
-// (what's left to spend, and today's limit under it), the plan itself as a few plain rows, and
-// saving as a few more. Lists that used to sit here open their own pages: what's set aside
+// Plan, made simple (the user wanted the whole app easy for someone new, then "can you change the
+// plan ui ux as well"): one card for the month (what's left, and a bar of where the month's money
+// is: spent, set aside, for your days), today in two tiles, the plan and saving as grids of tiles
+// with the number big, and a short list for the rest. Lists that used to sit here open their own pages: what's set aside
 // (/plan/set-aside), trips (/trips), goals (/goals) and small habits (/habits). Talk to Finlyt to
 // make or change the plan, or change the budget and limits directly (components/plan-edit.tsx).
 import { router } from "expo-router";
-import { Archive, BookmarkCheck, CalendarClock, CalendarRange, ChartColumn, ChevronRight, Gauge, Luggage, MessagesSquare, PiggyBank, Repeat, Sprout, Target, Wallet } from "lucide-react-native";
+import {
+  Archive,
+  BookmarkCheck,
+  CalendarClock,
+  CalendarRange,
+  ChartColumn,
+  ChevronRight,
+  Gauge,
+  Luggage,
+  MessagesSquare,
+  PiggyBank,
+  Repeat,
+  Sprout,
+  Sun,
+  Target,
+  TrendingDown,
+  TrendingUp,
+  Wallet,
+} from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -18,7 +37,7 @@ import { WeekAhead, type SetAsideDraft } from "@/components/week-ahead";
 import { MonthlyAsk } from "@/components/monthly-ask";
 import { OverCard } from "@/components/over-card";
 import { formatClock, TimePickerSheet } from "@/components/time-picker";
-import { Button, Chip, Icon, Sheet, Txt } from "@/components/ui";
+import { Button, Chip, Icon, Sheet, Txt, type IconType } from "@/components/ui";
 import { useDeletePlannedItem, useSetSpareFor, type EditablePlanStatus } from "@/lib/edit-plan";
 import { formatPaise } from "@/lib/money";
 import { DEFAULT_CHECK_IN, getCheckIn, saveCheckIn, WEEKDAYS, type CheckIn, type ReminderTime } from "@/lib/notifications";
@@ -27,11 +46,79 @@ import { tripNote } from "@/lib/trips";
 import type { PlannedItem } from "@/lib/types";
 import { useTheme } from "@/lib/theme";
 
-function Bar({ ratio, danger = false }: { ratio: number; danger?: boolean }) {
-  const pct = Math.max(0, Math.min(ratio, 1)) * 100;
+/** The month's money in one bar: spent, still set aside, and what's left for your days. */
+function SplitBar({ parts }: { parts: { value: number; className: string }[] }) {
+  const shown = parts.filter((p) => p.value > 0);
   return (
-    <View className="h-2 overflow-hidden rounded-full bg-line">
-      <View className={`h-2 rounded-full ${danger ? "bg-danger" : "bg-brand"}`} style={{ width: `${pct}%` }} />
+    <View className="h-3 flex-row gap-0.5 overflow-hidden rounded-full bg-line">
+      {shown.map((p, i) => (
+        <View key={i} className={`h-3 ${p.className}`} style={{ flex: p.value }} />
+      ))}
+    </View>
+  );
+}
+
+function Legend({ className, text }: { className: string; text: string }) {
+  return (
+    <View className="flex-row items-center gap-1.5">
+      <View className={`h-2.5 w-2.5 rounded-full ${className}`} />
+      <Txt tone="muted" className="text-sm">
+        {text}
+      </Txt>
+    </View>
+  );
+}
+
+type TileProps = {
+  icon: IconType;
+  label: string;
+  value: string;
+  note?: string;
+  tone?: "fg" | "accent" | "danger";
+  onPress: () => void;
+};
+
+/** One number at a glance: what it is, the amount, a line under it. Tap to see or change it. */
+function Tile({ icon, label, value, note, tone = "fg", onPress }: TileProps) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}: ${value}${note ? `. ${note}` : ""}`}
+      className="flex-1 rounded-3xl bg-surface p-4 active:opacity-80"
+    >
+      <View className="h-9 w-9 items-center justify-center rounded-full bg-accent-soft">
+        <Icon icon={icon} size={18} tone="accent" />
+      </View>
+      <Txt tone="muted" className="mt-3 text-sm" numberOfLines={1}>
+        {label}
+      </Txt>
+      <Txt weight="bold" tone={tone} className="mt-0.5 text-xl" style={{ letterSpacing: -0.4 }} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Txt>
+      {note ? (
+        <Txt tone="muted" className="mt-1 text-xs leading-4" numberOfLines={2}>
+          {note}
+        </Txt>
+      ) : null}
+    </Pressable>
+  );
+}
+
+/** Tiles two to a row; an odd one out keeps its half. */
+function Tiles({ tiles }: { tiles: TileProps[] }) {
+  const rows: TileProps[][] = [];
+  for (let i = 0; i < tiles.length; i += 2) rows.push(tiles.slice(i, i + 2));
+  return (
+    <View className="gap-3">
+      {rows.map((row, i) => (
+        <View key={i} className="flex-row gap-3">
+          {row.map((t) => (
+            <Tile key={t.label} {...t} />
+          ))}
+          {row.length === 1 ? <View className="flex-1" /> : null}
+        </View>
+      ))}
     </View>
   );
 }
@@ -113,61 +200,56 @@ export default function PlanOverview() {
   const nextTrip = (trips.data?.trips ?? []).find((t) => t.state !== "done");
   const tripCount = trips.data?.trips.length ?? 0;
   const goalSaved = goalItems.reduce((sum, g) => sum + g.saved_paise, 0);
+  const savingTiles: TileProps[] = [];
+  if (sp) {
+    savingTiles.push({
+      icon: PiggyBank,
+      label: "Save each month",
+      value: sp.needs_income ? "Set it up" : formatPaise(sp.target_paise ?? 0),
+      tone: sp.fits === false ? "danger" : "fg",
+      note: sp.needs_income
+        ? "Tell Finlyt your income"
+        : sp.fits === false
+          ? `${formatPaise(sp.short_paise ?? 0)} more than your spending leaves`
+          : sp.fits
+            ? `Fits, with ${formatPaise((sp.room_paise ?? 0) - (sp.target_paise ?? 0))} to spare`
+            : sp.target_is_set
+              ? "Your own target"
+              : "20% of what's left after commitments",
+      onPress: () => router.push("/saving"),
+    });
+  }
+  savingTiles.push({
+    icon: Target,
+    label: "Goals",
+    value: goalItems.length ? formatPaise(goalSaved) : "None yet",
+    note: goalItems.length
+      ? `saved for ${goalItems.length === 1 ? goalItems[0].name : `${goalItems.length} goals`}`
+      : "A trip, a phone, an emergency fund",
+    onPress: () => router.push(goalItems.length ? "/goals" : { pathname: "/goals", params: { new: "1" } }),
+  });
+  if (trips.data) {
+    savingTiles.push({
+      icon: Luggage,
+      label: "Trips",
+      value: nextTrip ? nextTrip.name : "None yet",
+      note: nextTrip ? tripNote(nextTrip) : "A budget for travel, the stay and meals",
+      onPress: () => router.push(tripCount ? "/trips" : "/trip/chat"),
+    });
+  }
+  if (habits.data) {
+    savingTiles.push({
+      icon: Sprout,
+      label: "Small habits",
+      value: habits.data.items.length ? formatPaise(habits.data.total_year_paise) : "None yet",
+      note: habits.data.items.length ? "a year, all of them together" : "Little things bought most days",
+      onPress: () => router.push("/habits"),
+    });
+  }
   const savingGroup = (
     <>
       <GroupLabel>Saving</GroupLabel>
-      <Group>
-        {sp ? (
-          <GroupItem
-            first
-            icon={PiggyBank}
-            title={sp.needs_income ? "How much to save" : `Save ${formatPaise(sp.target_paise ?? 0)} a month`}
-            subtitle={
-              sp.needs_income
-                ? "Tell Finlyt your income and it suggests an amount"
-                : sp.fits === false
-                  ? `${formatPaise(sp.short_paise ?? 0)} more than your spending leaves`
-                  : sp.fits
-                    ? `Fits, with ${formatPaise((sp.room_paise ?? 0) - (sp.target_paise ?? 0))} to spare`
-                    : sp.target_is_set
-                      ? "Your own target"
-                      : "20% of what's left after commitments"
-            }
-            onPress={() => router.push("/saving")}
-          />
-        ) : null}
-        <GroupItem
-          first={!sp}
-          icon={Target}
-          title="Savings goals"
-          subtitle={
-            goalItems.length
-              ? `${goalItems.length} ${goalItems.length === 1 ? "goal" : "goals"} · ${formatPaise(goalSaved)} saved`
-              : "A trip, a phone, an emergency fund"
-          }
-          onPress={() => router.push(goalItems.length ? "/goals" : { pathname: "/goals", params: { new: "1" } })}
-        />
-        {trips.data ? (
-          <GroupItem
-            icon={Luggage}
-            title="Trips"
-            subtitle={nextTrip ? `${nextTrip.name} · ${tripNote(nextTrip)}` : "A budget for travel, the stay and meals"}
-            onPress={() => router.push(tripCount ? "/trips" : "/trip/chat")}
-          />
-        ) : null}
-        {habits.data ? (
-          <GroupItem
-            icon={Sprout}
-            title="Small habits"
-            subtitle={
-              habits.data.items.length
-                ? `About ${formatPaise(habits.data.total_year_paise)} a year together`
-                : "Little things bought most days, like a cold drink"
-            }
-            onPress={() => router.push("/habits")}
-          />
-        ) : null}
-      </Group>
+      <Tiles tiles={savingTiles} />
     </>
   );
 
@@ -280,6 +362,9 @@ export default function PlanOverview() {
   const buffer = st.buffer_paise;
   const monthLeft = budget - st.spent_month_paise;
   const setAsideTotal = st.planned_items.reduce((sum, p) => sum + p.amount_paise, 0);
+  // The month's money: spent, still set aside (bills, monthly things), and what's left for your days.
+  const held = Math.max(0, st.planned_left_paise);
+  const forDays = Math.max(0, budget - st.spent_month_paise - held);
   const fit = st.fit;
   // Budget the limits and set-aside items leave unused by the month's end: asked about from ₹500 up.
   const spare = fit && fit.spare_paise >= 50000 ? fit.spare_paise : null;
@@ -289,73 +374,89 @@ export default function PlanOverview() {
       <ScrollView contentContainerClassName="px-5 pb-8 pt-2">
         <TourTarget id="plan-main">
           <Animated.View entering={appear(0)}>
-            {/* The month at a glance; today's limit under it. */}
-            <View className="rounded-3xl bg-surface p-5">
-              <Pressable onPress={() => router.push("/report")} accessibilityRole="button" accessibilityHint="Opens the month report" className="active:opacity-80">
-                <View className="flex-row items-center justify-between">
-                  <Txt tone="muted" className="text-sm">
-                    {month} · {st.days_left} {st.days_left === 1 ? "day" : "days"} left
+            {/* The month at a glance: what's left, and where the month's money is. */}
+            <Pressable
+              onPress={() => router.push("/report")}
+              accessibilityRole="button"
+              accessibilityHint="Opens the month report"
+              className="rounded-3xl bg-surface p-5 active:opacity-80"
+            >
+              <View className="flex-row items-center justify-between">
+                <Txt tone="muted" className="text-sm">
+                  {month} · {st.days_left} {st.days_left === 1 ? "day" : "days"} left
+                </Txt>
+                <Icon icon={ChevronRight} size={16} tone="faint" />
+              </View>
+              {budget ? (
+                <>
+                  <Txt weight="bold" tone={monthLeft < 0 ? "danger" : "fg"} className="mt-1 text-5xl" style={{ letterSpacing: -1.2 }}>
+                    {formatPaise(Math.abs(monthLeft))}
                   </Txt>
-                  <Icon icon={ChevronRight} size={16} tone="faint" />
-                </View>
-                {budget ? (
-                  <>
-                    <Txt weight="bold" tone={monthLeft < 0 ? "danger" : "fg"} className="mt-1 text-5xl" style={{ letterSpacing: -1.2 }}>
-                      {formatPaise(Math.abs(monthLeft))}
-                    </Txt>
-                    <Txt tone={monthLeft < 0 ? "danger" : "muted"} className="text-sm">
-                      {monthLeft >= 0 ? "left to spend this month" : "over this month's budget"}
-                    </Txt>
-                    <View className="mt-4">
-                      <Bar ratio={st.spent_month_paise / Math.max(budget, 1)} danger={monthLeft < 0} />
-                    </View>
-                    <Txt tone="muted" className="mt-2 text-sm">
-                      Spent {formatPaise(st.spent_month_paise)} of {formatPaise(budget)}
-                    </Txt>
-                  </>
-                ) : (
-                  <>
-                    <Txt weight="bold" className="mt-1 text-5xl" style={{ letterSpacing: -1.2 }}>
-                      {formatPaise(st.spent_month_paise)}
-                    </Txt>
-                    <Txt tone="muted" className="text-sm">
-                      spent this month
-                    </Txt>
-                  </>
-                )}
-              </Pressable>
-              {st.plan ? (
-                <View className="mt-4 border-t border-line pt-3">
-                  <Pressable
-                    onPress={() => setSheet("limits")}
-                    accessibilityRole="button"
-                    accessibilityHint="Shows and changes your limits"
-                    className="min-h-11 flex-row items-center justify-between active:opacity-70"
-                  >
-                    <Txt className="text-base">Today{st.today_is_big_day ? " (a bigger day)" : ""}</Txt>
-                    <Txt weight="semibold" tone={left < 0 ? "danger" : "fg"} className="text-base">
-                      {left >= 0 ? `${formatPaise(left)} left of ${formatPaise(limit)}` : `${formatPaise(-left)} over ${formatPaise(limit)}`}
-                    </Txt>
-                  </Pressable>
-                  {buffer !== 0 ? (
-                    <Pressable onPress={() => setSheet("buffer")} accessibilityRole="button" className="min-h-9 justify-center active:opacity-70">
-                      <Txt tone={buffer < 0 ? "danger" : "accent"} className="text-sm">
-                        {buffer > 0
-                          ? `You're ${formatPaise(buffer)} under your daily limits so far`
-                          : `You're ${formatPaise(-buffer)} over your daily limits so far`}
-                      </Txt>
-                    </Pressable>
-                  ) : null}
-                  {bigDays > 0 && st.plan.big_day_limit_paise ? (
-                    <Txt tone="muted" className="mt-1 text-sm">
-                      {st.big_days_left === 0
-                        ? "No bigger days left this week"
-                        : `${st.big_days_left} bigger ${st.big_days_left === 1 ? "day" : "days"} left this week`}
-                    </Txt>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
+                  <Txt tone={monthLeft < 0 ? "danger" : "muted"} className="text-sm">
+                    {monthLeft >= 0 ? `left of ${formatPaise(budget)} this month` : `over this month's ${formatPaise(budget)}`}
+                  </Txt>
+                  <View className="mt-4">
+                    {monthLeft < 0 ? (
+                      <SplitBar parts={[{ value: 1, className: "bg-danger" }]} />
+                    ) : (
+                      <SplitBar
+                        parts={[
+                          { value: st.spent_month_paise, className: "bg-brand" },
+                          { value: held, className: "bg-tint" },
+                          { value: forDays, className: "bg-line" },
+                        ]}
+                      />
+                    )}
+                  </View>
+                  <View className="mt-3 flex-row flex-wrap gap-x-4 gap-y-1">
+                    <Legend className="bg-brand" text={`Spent ${formatPaise(st.spent_month_paise)}`} />
+                    {held > 0 && monthLeft >= 0 ? <Legend className="bg-tint" text={`Set aside ${formatPaise(held)}`} /> : null}
+                    {monthLeft >= 0 ? <Legend className="border border-faint bg-line" text={`For your days ${formatPaise(forDays)}`} /> : null}
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Txt weight="bold" className="mt-1 text-5xl" style={{ letterSpacing: -1.2 }}>
+                    {formatPaise(st.spent_month_paise)}
+                  </Txt>
+                  <Txt tone="muted" className="text-sm">
+                    spent this month
+                  </Txt>
+                </>
+              )}
+            </Pressable>
+
+            {/* Today, and what days under the limit have kept so far. */}
+            {st.plan ? (
+              <View className="mt-3">
+                <Tiles
+                  tiles={[
+                    {
+                      icon: Sun,
+                      label: st.today_is_big_day ? "Today, a bigger day" : "Today",
+                      value: left >= 0 ? `${formatPaise(left)} left` : `${formatPaise(-left)} over`,
+                      tone: left < 0 ? "danger" : "fg",
+                      note:
+                        `of ${formatPaise(limit)}` +
+                        (bigDays > 0 && st.plan.big_day_limit_paise && st.big_days_left != null
+                          ? st.big_days_left === 0
+                            ? ". No bigger days left this week"
+                            : `. ${st.big_days_left} bigger ${st.big_days_left === 1 ? "day" : "days"} left this week`
+                          : ""),
+                      onPress: () => setSheet("limits"),
+                    },
+                    {
+                      icon: buffer < 0 ? TrendingDown : TrendingUp,
+                      label: buffer < 0 ? "Over your limits" : "Under your limits",
+                      value: formatPaise(Math.abs(buffer)),
+                      tone: buffer < 0 ? "danger" : buffer > 0 ? "accent" : "fg",
+                      note: buffer < 0 ? "Going over takes from it" : "Days under the limit add up here",
+                      onPress: () => setSheet("buffer"),
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
             {st.plan ? (
               <>
                 <BigDayAsk />
@@ -377,74 +478,66 @@ export default function PlanOverview() {
 
         <Animated.View entering={appear(1)}>
           <GroupLabel>Your plan</GroupLabel>
-          <Group>
-            <GroupItem
-              first
-              icon={Wallet}
-              title="Money to spend"
-              subtitle={
-                budget
-                  ? `For ${month}${st.income_paise ? `, from your ${formatPaise(st.income_paise)} pay` : ""}`
-                  : "Not set yet"
-              }
-              trailing={budget ? <Txt weight="semibold">{formatPaise(budget)}</Txt> : undefined}
-              onPress={() => setSheet("budget")}
-            />
-            <GroupItem
-              icon={Gauge}
-              title="Daily limit"
-              subtitle={
-                st.plan
+          <Tiles
+            tiles={[
+              {
+                icon: Wallet,
+                label: "Money to spend",
+                value: budget ? formatPaise(budget) : "Not set",
+                note: budget
+                  ? st.income_paise
+                    ? `From your ${formatPaise(st.income_paise)} pay` +
+                      (st.outside_budget_paise ? `, ${formatPaise(st.outside_budget_paise)} kept for saving` : "")
+                    : `For ${month}`
+                  : "Tap to set it",
+                onPress: () => setSheet("budget"),
+              },
+              {
+                icon: Gauge,
+                label: "Daily limit",
+                value: st.plan ? formatPaise(st.plan.daily_limit_paise) : "Not set",
+                note: st.plan
                   ? bigDays > 0 && st.plan.big_day_limit_paise
-                    ? `${formatPaise(st.plan.daily_limit_paise)} most days, up to ${formatPaise(st.plan.big_day_limit_paise)} on ${bigDays} a week`
-                    : `${formatPaise(st.plan.daily_limit_paise)} a day`
-                  : "Not set yet"
-              }
-              onPress={() => setSheet("limits")}
-            />
-            <GroupItem
-              icon={Archive}
-              title="Set aside"
-              subtitle={
-                st.planned_items.length
-                  ? st.planned_items
-                      .slice(0, 2)
-                      .map((p) => p.description)
-                      .join(", ") + (st.planned_items.length > 2 ? ` and ${st.planned_items.length - 2} more` : "")
-                  : "Rent, a bill, a gift: bigger things this month"
-              }
-              trailing={setAsideTotal ? <Txt weight="semibold">{formatPaise(setAsideTotal)}</Txt> : undefined}
-              onPress={() => router.push("/plan/set-aside")}
-            />
-            <GroupItem
-              icon={Repeat}
-              title="Monthly things"
-              subtitle={
-                st.monthly_total_paise
-                  ? `Recharge, subscriptions${st.monthly_left_paise ? ` · ${formatPaise(st.monthly_left_paise)} still to pay` : ""}`
-                  : "Recharge, Spotify, YouTube: kept off your daily limit"
-              }
-              trailing={st.monthly_total_paise ? <Txt weight="semibold">{formatPaise(st.monthly_total_paise)}</Txt> : undefined}
-              onPress={() => router.push("/monthly")}
-            />
-            {st.outside_budget_paise != null && st.outside_budget_paise > 0 ? (
-              <GroupItem
-                icon={PiggyBank}
-                title="Kept for saving"
-                subtitle="The rest of your pay, outside your budget"
-                trailing={<Txt weight="semibold">{formatPaise(st.outside_budget_paise)}</Txt>}
-                onPress={() => router.push("/saving")}
-              />
-            ) : null}
-            {st.plan ? (
-              <GroupItem
-                icon={CalendarRange}
-                title="Day by day"
-                subtitle="This week and the next, and your bigger days"
-                onPress={() => router.push("/plan/weeks")}
-              />
-            ) : null}
-          </Group>
+                    ? `Up to ${formatPaise(st.plan.big_day_limit_paise)} on ${bigDays} ${bigDays === 1 ? "day" : "days"} a week`
+                    : "Every day"
+                  : "Tap to set it",
+                onPress: () => setSheet("limits"),
+              },
+              {
+                icon: Archive,
+                label: "Set aside",
+                value: setAsideTotal ? formatPaise(setAsideTotal) : "Nothing yet",
+                note: st.planned_items.length
+                  ? st.planned_items[0].description + (st.planned_items.length > 1 ? ` and ${st.planned_items.length - 1} more` : "")
+                  : "Rent, a bill, a gift",
+                onPress: () => router.push("/plan/set-aside"),
+              },
+              {
+                icon: Repeat,
+                label: "Monthly things",
+                value: st.monthly_total_paise ? formatPaise(st.monthly_total_paise) : "None yet",
+                note: st.monthly_total_paise
+                  ? st.monthly_left_paise
+                    ? `${formatPaise(st.monthly_left_paise)} still to pay`
+                    : "All paid this month"
+                  : "Recharge, subscriptions",
+                onPress: () => router.push("/monthly"),
+              },
+            ]}
+          />
+          {st.plan ? (
+            <View className="mt-3">
+              <Group>
+                <GroupItem
+                  first
+                  icon={CalendarRange}
+                  title="Day by day"
+                  subtitle="This week, the next ones, and your bigger days"
+                  onPress={() => router.push("/plan/weeks")}
+                />
+              </Group>
+            </View>
+          ) : null}
           <MonthlyAsk />
           {spare != null && st.spare_for == null ? (
             <View className="mt-3 rounded-3xl border border-line px-4 py-3">

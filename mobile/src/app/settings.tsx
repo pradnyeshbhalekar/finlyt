@@ -22,6 +22,7 @@ import {
   Sparkles,
   Tag,
   Users,
+  Wallet,
 } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
@@ -29,6 +30,7 @@ import { ScrollView, View } from "react-native";
 import { Avatar } from "@/components/avatar";
 import { FeedbackSheet } from "@/components/feedback-sheet";
 import { Group, GroupItem, GroupLabel } from "@/components/group";
+import { PaymentAppSheet } from "@/components/payment-app-sheet";
 import { ReminderEditor } from "@/components/reminder-editor";
 import { formatClock, TimePickerSheet } from "@/components/time-picker";
 import { Button, Segmented, Sheet, Toggle, Txt } from "@/components/ui";
@@ -48,10 +50,13 @@ import {
 } from "@/lib/notifications";
 import { askSheet } from "@/lib/ask-sheet";
 import { ALERT_LEVELS, alertLevelLabel } from "@/lib/habits";
+import { payDraft, usePayDraft } from "@/lib/pay-draft";
 import { usePrefs } from "@/lib/prefs";
 import { tour } from "@/lib/tour";
 import { useImportBatches, useMeta } from "@/lib/queries";
 import type { ThemeMode } from "@/lib/theme";
+
+import { UpiPay } from "../../modules/upi-pay";
 
 const THEMES: { value: ThemeMode; label: string }[] = [
   { value: "auto", label: "Auto" },
@@ -78,6 +83,20 @@ export default function Settings() {
   const [pickRound, setPickRound] = useState(0);
   const [reminderNote, setReminderNote] = useState<string | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [choosingPayApp, setChoosingPayApp] = useState(false);
+  const pay = usePayDraft();
+  // Scan & pay's default app, named in its row (builds without Scan & pay don't show the row).
+  useEffect(() => {
+    void payDraft.findApps();
+  }, []);
+  const payAppName = pay.apps?.find((a) => a.id === pay.defaultApp)?.name;
+  const payAppLine = !pay.defaultApp
+    ? "No default: the app you used last"
+    : payAppName
+      ? `${payAppName} for every payment`
+      : pay.apps === null
+        ? "Your default app"
+        : "Your default isn't on this phone any more";
 
   useEffect(() => {
     void getReminderTimes().then(setTimes);
@@ -196,6 +215,9 @@ export default function Settings() {
           subtitle={(meta.data?.accounts ?? []).map((a) => a.name).join(", ") || "The ways you pay"}
           onPress={() => router.push("/accounts")}
         />
+        {UpiPay ? (
+          <GroupItem icon={Wallet} title="Payment app" subtitle={payAppLine} onPress={() => setChoosingPayApp(true)} />
+        ) : null}
         <GroupItem
           icon={Users}
           title="People"
@@ -287,6 +309,7 @@ export default function Settings() {
       </Sheet>
 
       <FeedbackSheet visible={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+      <PaymentAppSheet visible={choosingPayApp} onClose={() => setChoosingPayApp(false)} />
 
       <TimePickerSheet
         key={pickRound}

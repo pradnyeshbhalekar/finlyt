@@ -303,7 +303,7 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per share
   }, [shared]);
 
-  /** + → Scan a receipt: Google's scanner, then the receipt screen asks who owes you. */
+  /** + → Scan a receipt: Finlyt's bill camera (or Google's scanner), then the receipt screen asks who owes you. */
   async function scanReceipt() {
     incomingShare.forgetReturn();
     const result = await receiptDraft.scan();

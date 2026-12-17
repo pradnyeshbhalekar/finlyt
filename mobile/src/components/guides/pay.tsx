@@ -1,6 +1,6 @@
-// The Scan & pay guide, as in 0.1.10: the Scan & pay tile on Home → the camera in a half-height
-// sheet → the amount, what for and which app in the same sheet (components/pay-sheet.tsx) → the UPI
-// PIN in the payment app → the "Paid" sheet. Drawn at a real phone's size (components/phone.tsx) after those screens, with a made-up
+// The Scan & pay guide, as in 0.1.10: the Scan & pay tile on Home → the camera, full screen → the
+// amount, what for and which app in a sheet a little over half the screen (components/pay-sheet.tsx)
+// → the UPI PIN in the payment app → the "Paid" sheet. Drawn at a real phone's size (components/phone.tsx) after those screens, with a made-up
 // shop, amount and account; payment apps are named, never drawn with their logos. Redraw when
 // those screens change.
 import {
@@ -8,6 +8,7 @@ import {
   Check,
   ChevronRight,
   CircleQuestionMark,
+  Flashlight,
   Delete,
   Ellipsis,
   History as HistoryIcon,
@@ -21,6 +22,7 @@ import {
   ShieldCheck,
   Target,
   Wallet,
+  X,
   type LucideIcon,
 } from "lucide-react-native";
 import type { ReactNode } from "react";
@@ -31,7 +33,7 @@ import { AskIcon } from "@/components/ask-icon";
 import { Coin, Wordmark } from "@/components/brand";
 import { CategoryBadge } from "@/components/category-icon";
 import { MonthLine, TodayHero } from "@/components/home-summary";
-import { STATUS_H, Tap } from "@/components/phone";
+import { SCREEN_H, STATUS_H, Tap } from "@/components/phone";
 import { Button, Icon, SectionLabel, Txt, type IconType } from "@/components/ui";
 import { BRAND, useTheme } from "@/lib/theme";
 import type { PlanStatus } from "@/lib/types";
@@ -40,6 +42,8 @@ import { SHOP, SHOP_UPI } from "./share";
 import type { Guide } from "./types";
 
 const PAID = "₹120";
+/** The Scan & pay sheet's least height: a little over half the screen, as pay-sheet sets it. */
+const SHEET_MIN = Math.round(SCREEN_H * 0.6);
 
 // ── Home ────────────────────────────────────────────────────────────────────
 
@@ -237,57 +241,80 @@ function FakeQr({ size }: { size: number }) {
   );
 }
 
-/** The corners of the square to aim at, as the camera step draws them. */
+const DIM = "rgba(0,0,0,0.62)";
+const SOFT_WHITE = "rgba(255,255,255,0.78)";
+const SIDE = 290;
+
+/** The corners of the square to aim at, just outside it, as the camera screen draws them. */
 const CORNERS = [
-  { top: 18, left: 18, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 14 },
-  { top: 18, right: 18, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 14 },
-  { bottom: 18, left: 18, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 14 },
-  { bottom: 18, right: 18, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 14 },
+  { top: -3, left: -3, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 18 },
+  { top: -3, right: -3, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 18 },
+  { bottom: -3, left: -3, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 18 },
+  { bottom: -3, right: -3, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: 18 },
 ];
 
-/** Scan & pay's camera in the sheet over Home, pointed at the QR stand on a shop's counter. */
-function CameraSheet() {
+function CameraButton({ icon }: { icon: IconType }) {
   return (
-    <OverHome>
-      <View className="rounded-t-3xl bg-bg px-5 pb-8 pt-5">
-        <Txt weight="semibold" className="text-lg">
-          Scan the shop&apos;s UPI QR
-        </Txt>
-        <Txt tone="muted" className="mt-0.5 text-sm">
-          Fit the QR inside the square. Finlyt reads it and asks the amount.
-        </Txt>
-        <View className="mt-4 items-center">
-          <View
-            className="items-center justify-center overflow-hidden rounded-3xl"
-            style={{ width: 300, height: 300, backgroundColor: "#2C2620" }}
-          >
-            {/* The shop behind: a wall and the counter, out of focus. */}
-            <View style={[StyleSheet.absoluteFill, { top: "64%", backgroundColor: "#4A3B2C" }]} />
-            <View className="items-center rounded-2xl bg-white px-4 pb-3 pt-3">
-              <Txt weight="semibold" style={{ color: "#0B1033", fontSize: 10 }}>
-                Scan and pay with any UPI app
-              </Txt>
-              <View className="mt-2">
-                <FakeQr size={150} />
-              </View>
-              <Txt weight="semibold" className="mt-2 text-sm" style={{ color: "#0B1033" }}>
-                {SHOP}
-              </Txt>
-            </View>
+    <View className="h-11 w-11 items-center justify-center rounded-full" style={{ backgroundColor: "rgba(255,255,255,0.16)" }}>
+      <Icon icon={icon} size={22} color="#FFFFFF" />
+    </View>
+  );
+}
+
+/** Scan & pay's camera, full screen, pointed at the QR stand on a shop's counter. */
+function CameraScreen() {
+  return (
+    <View style={[StyleSheet.absoluteFill, { top: -STATUS_H }]}>
+      {/* The shop: a wall and the counter, out of focus, and the QR stand right in the square. */}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: "#2C2620" }]} />
+      <View style={[StyleSheet.absoluteFill, { top: "60%", backgroundColor: "#4A3B2C" }]} />
+      <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]}>
+        <View className="items-center rounded-2xl bg-white px-4 pb-3 pt-3">
+          <Txt weight="semibold" style={{ color: "#0B1033", fontSize: 10 }}>
+            Scan and pay with any UPI app
+          </Txt>
+          <View className="mt-2">
+            <FakeQr size={150} />
+          </View>
+          <Txt weight="semibold" className="mt-2 text-sm" style={{ color: "#0B1033" }}>
+            {SHOP}
+          </Txt>
+        </View>
+      </View>
+
+      {/* The dimmed frame around the square, what to do above it, the way out below. */}
+      <View style={StyleSheet.absoluteFill}>
+        <View className="flex-1 items-center justify-end px-8 pb-7" style={{ backgroundColor: DIM }}>
+          <Txt weight="semibold" tone="onBrand" className="text-center text-xl">
+            Scan the shop&apos;s UPI QR
+          </Txt>
+          <Txt className="mt-1 text-center text-sm leading-5" style={{ color: SOFT_WHITE }}>
+            Fit the QR inside the square. Finlyt reads it and asks the amount.
+          </Txt>
+        </View>
+        <View className="flex-row" style={{ height: SIDE }}>
+          <View className="flex-1" style={{ backgroundColor: DIM }} />
+          <View style={{ width: SIDE }}>
             {CORNERS.map((corner, i) => (
-              <View key={i} style={{ position: "absolute", width: 34, height: 34, borderColor: "#FFFFFF", ...corner }} />
+              <View key={i} style={{ position: "absolute", width: 40, height: 40, borderColor: "#FFFFFF", ...corner }} />
             ))}
           </View>
+          <View className="flex-1" style={{ backgroundColor: DIM }} />
         </View>
-        <View className="mt-3 flex-row justify-center gap-6">
+        <View className="flex-1 flex-row items-end justify-center gap-4 pb-10" style={{ backgroundColor: DIM }}>
           {["Use Google's scanner", "How it works"].map((label) => (
-            <Txt key={label} weight="medium" tone="muted" className="py-1 text-sm">
+            <Txt key={label} weight="medium" className="px-2 py-1 text-sm" style={{ color: SOFT_WHITE }}>
               {label}
             </Txt>
           ))}
         </View>
       </View>
-    </OverHome>
+
+      <View className="absolute flex-row justify-between" style={{ top: STATUS_H + 8, left: 16, right: 16 }}>
+        <CameraButton icon={X} />
+        <CameraButton icon={Flashlight} />
+      </View>
+    </View>
   );
 }
 
@@ -407,7 +434,8 @@ function AmountSheet() {
   const { colors } = useTheme();
   return (
     <OverHome>
-      <View className="rounded-t-3xl bg-bg px-5 pb-4 pt-5">
+      {/* The keyboard is below it, so the sheet's least height counts without it. */}
+      <View className="rounded-t-3xl bg-bg px-5 pb-4 pt-5" style={{ minHeight: SHEET_MIN - 40 }}>
         <View className="flex-row items-center gap-3">
           <View className="h-11 w-11 items-center justify-center rounded-full bg-accent-soft">
             <Txt weight="bold" tone="accent" className="text-lg">
@@ -452,6 +480,7 @@ function AmountSheet() {
           </Txt>
           <SwitchOn />
         </View>
+        <View className="grow" />
         <View className="mt-3">
           <Tap>
             <Button label={`Pay ${PAID} with GPay`} onPress={() => {}} />
@@ -533,7 +562,7 @@ function PaidSheet() {
   const { colors } = useTheme();
   return (
     <OverHome>
-      <View className="rounded-t-3xl bg-bg px-5 pb-8 pt-5">
+      <View className="rounded-t-3xl bg-bg px-5 pb-8 pt-5" style={{ minHeight: SHEET_MIN }}>
         <View className="flex-row items-center gap-3">
           <Coin size={40} mood="happy" variant="bare" />
           <View className="flex-1">
@@ -589,6 +618,7 @@ function PaidSheet() {
             Add a note: dinner, split with Rahul
           </Txt>
         </View>
+        <View className="grow" />
         <View className="mt-3">
           <Tap>
             <Button label={`Save ${PAID}`} onPress={() => {}} />
@@ -618,8 +648,9 @@ export const payGuide: Guide = {
     {
       kind: "step",
       title: "Fit the QR in the square",
-      text: "The camera opens over Home. Hold the shop's UPI QR inside the square and Finlyt reads it.",
-      screen: <CameraSheet />,
+      text: "The camera opens full screen. Hold the shop's UPI QR inside the square and Finlyt reads it.",
+      screen: <CameraScreen />,
+      dark: true,
     },
     {
       kind: "step",
